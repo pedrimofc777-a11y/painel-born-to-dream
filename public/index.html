@@ -216,14 +216,12 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 <div class="period" id="logCats" style="margin-top:12px"></div>
 <div class="searchbar"><input id="qLog" placeholder="Pesquisar pessoa, cargo, item, valor..." style="flex:1"></div>
 <div id="logList"></div></article>
-<article class="panel" style="margin-top:13px"><div class="panel-head"><div><h3>🔑 Chaves de API</h3><span>o que cada chave consegue ver</span></div><button class="fbtn" onclick="loadKeys()">Testar de novo</button></div>
-<div id="keysBox"><p class="msg">Abra esta aba para testar.</p></div></article>
 </div>
 
 <div id="view-assistente" class="view">
 <article class="panel"><div class="panel-head"><div><h3>Assistente</h3><span>O que melhorar e erros</span></div><div style="display:flex;gap:6px"><button class="fbtn" onclick="loadDaily()">Atualizar análise</button></div></div>
 <div class="tip" id="dailyBox"><b>📊 Análise de hoje</b><span class="msg">Carregando...</span></div>
-<div class="goalbox"><div class="ghead"><b>🎯 Metas dos últimos 30 dias</b><button class="fbtn" onclick="mbToggleGoalForm()">Editar</button></div><div id="goalBox"></div>
+<div class="goalbox" style="display:none"><div class="ghead"><b>🎯 Metas dos últimos 30 dias</b><button class="fbtn" onclick="mbToggleGoalForm()">Editar</button></div><div id="goalBox"></div>
   <div id="goalForm" style="display:none;margin-top:10px">
     <div class="goalform">
       <div><label>Metas (separe por vírgula)</label><input id="goalIn" placeholder="100,500,1000"></div>
@@ -238,7 +236,7 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
   <button class="fbtn" onclick="mbLogout()">⎋ Sair do painel</button>
 </div>
 <div class="chat" style="margin-top:12px"><div style="display:flex;justify-content:flex-end"><button class="fbtn" onclick="clearChat()">Limpar conversa</button></div><div id="chatLog"></div>
-<div style="display:flex;gap:8px"><input id="chatIn" placeholder="Pergunte sobre o grupo..." style="flex:1;background:#1a1c21;border:1px solid var(--line);color:#eee;padding:10px;border-radius:9px"><button onclick="sendChat()" style="background:var(--orange);border:0;padding:10px 16px;border-radius:9px;font-weight:800;cursor:pointer">Enviar</button></div></div></article>
+<div style="display:flex;gap:8px"><input id="chatIn" placeholder="Pergunte qualquer coisa..." style="flex:1;background:#1a1c21;border:1px solid var(--line);color:#eee;padding:10px;border-radius:9px"><button onclick="sendChat()" style="background:var(--orange);border:0;padding:10px 16px;border-radius:9px;font-weight:800;cursor:pointer">Enviar</button></div></div></article>
 </div>
 
 <footer>Born to Dream • Dashboard</footer>
@@ -358,7 +356,7 @@ setInterval(()=>{ if(Date.now()-lastUse>IDLE_MS) goLogin(); },60000);
 async function api(p,o={}){ const h={}; if(o.body) h["Content-Type"]="application/json"; if(Date.now()-lastUse<120000) h["X-Active"]="1";
 const r=await fetch(p,{...o,headers:{...h,...(o.headers||{})}}); if(r.status===401) goLogin(); return r; }
 
-document.querySelectorAll("#nav .nav").forEach(b=>b.onclick=()=>{ document.querySelectorAll("#nav .nav").forEach(x=>x.classList.remove("active")); b.classList.add("active"); document.querySelectorAll(".view").forEach(v=>v.classList.remove("active")); $("view-"+b.dataset.tab).classList.add("active"); window.scrollTo(0,0); const m=document.querySelector(".main"); if(m) m.scrollTo(0,0); if(b.dataset.tab==="logs"){ loadLogs(); if(!window._keysOk) loadKeys(); } else loadAnalytics(); });
+document.querySelectorAll("#nav .nav").forEach(b=>b.onclick=()=>{ document.querySelectorAll("#nav .nav").forEach(x=>x.classList.remove("active")); b.classList.add("active"); document.querySelectorAll(".view").forEach(v=>v.classList.remove("active")); $("view-"+b.dataset.tab).classList.add("active"); window.scrollTo(0,0); const m=document.querySelector(".main"); if(m) m.scrollTo(0,0); if(b.dataset.tab==="logs"){ loadLogs(); } else loadAnalytics(); });
 /* ── aba Logs: registro de auditoria do grupo ── */
 // escape de HTML global (nomes, cargos e textos vêm do Roblox: nunca entram crus no HTML)
 function escHtml(s){ return String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
@@ -384,24 +382,18 @@ async function loadLogs(force){
     LOGS=d.items||[];
     $("logSub").textContent=d.at?`${d.total} registro(s) • atualizado ${fmtQuando(new Date(d.at).toISOString())} • relê a cada 2 min`:"—";
     const pc=d.porCat||{};
+    // só mostra categorias que têm registro (antes aparecia "Membros 0" parecendo que não carregou)
+    const cats=[["dinheiro","💰 Dinheiro"],["cargos","🎖️ Cargos"],["membros","👥 Membros"],["itens","📦 Itens"],["grupo","🏠 Grupo"]].filter(([k])=>pc[k]);
     $("logCards").innerHTML=[
-      ["💸 Saques no mês", d.saquesMes!=null?"R$ "+Number(d.saquesMes).toLocaleString("pt-BR"):"—"],
-      ["💰 Dinheiro", pc.dinheiro||0],["🎖️ Cargos", pc.cargos||0],["👥 Membros", pc.membros||0],["📦 Itens", pc.itens||0]
-    ].map(([n,v])=>`<div class="card" style="cursor:default"><span>${n}</span><strong>${escHtml(v)}</strong></div>`).join("");
+      ["💸 Saques no mês", d.saquesMes!=null?"R$ "+Number(d.saquesMes).toLocaleString("pt-BR"):"R$ 0", d.saquesQtd?d.saquesQtd+" saque(s)":""],
+      ["⚡ Ações hoje", d.acoesHoje||0, ""],
+      ...cats.map(([k,n])=>[n, pc[k], "no histórico"])
+    ].map(([n,v,s])=>`<div class="card" style="cursor:default"><span>${n}</span><strong>${escHtml(v)}</strong>${s?`<span>${escHtml(s)}</span>`:""}</div>`).join("");
     if(d.erro&&!LOGS.length){ $("logList").innerHTML=`<p class="msg">⚠️ ${escHtml(d.erro)}</p>`; return; }
     renderLogs();
   }catch{ $("logList").innerHTML='<p class="msg">Não consegui carregar os logs. Tente de novo.</p>'; }
 }
 $("qLog").oninput=()=>renderLogs();
-async function loadKeys(){
-  $("keysBox").innerHTML='<p class="msg">Testando as chaves no Roblox...</p>';
-  try{
-    const d=await (await api("/api/keys")).json(); window._keysOk=true;
-    if(!d.chaves||!d.chaves.length){ $("keysBox").innerHTML='<p class="msg">Nenhuma chave configurada. Coloque em <b>ROBLOX_API_KEY</b> (e <b>ROBLOX_API_KEY_2</b>, <b>ROBLOX_API_KEY_3</b> se tiver mais) no Render.</p>'; return; }
-    $("keysBox").innerHTML=d.chaves.map(k=>`<div style="margin:8px 0 14px"><b>${escHtml(k.nome)}</b>${k.testes.map(t=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 2px;border-bottom:1px solid var(--line)"><span>${escHtml(t.nome)}</span><span style="color:${t.ok?"#2ecc71":"#e67e22"}">${t.ok?"✅":"❌"} ${escHtml(t.msg)}</span></div>`).join("")}</div>`).join("")
-      +`<p class="msg">Cookie do Roblox (vendas e logs): ${d.cookie?"✅ configurado":"❌ faltando"}</p>`;
-  }catch{ $("keysBox").innerHTML='<p class="msg">Não consegui testar agora.</p>'; }
-}
 setInterval(()=>{ if($("view-logs").classList.contains("active")&&!document.hidden) loadLogs(); },120000);
 function goTab(tab){
 const btn=document.querySelector(`#nav .nav[data-tab="${tab}"]`);
@@ -508,11 +500,8 @@ const voltaMusica=()=>{ falando=false; clearTimeout(window._vozTimer); if(musicO
 if(vozOn&&"speechSynthesis" in window){ try{
   falando=true;
   speechSynthesis.cancel(); // não enfileira várias vozes se cair mais de uma venda
-  const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=0.95; u.pitch=1; u.volume=1;
-  const v=speechSynthesis.getVoices().filter(x=>/^pt[-_]BR/i.test(x.lang));
-  // a voz padrão do navegador às vezes não é PT-BR (fica com sotaque esquisito): força uma brasileira
-  const pref=v.find(x=>/Francisca|Maria|Google português/i.test(x.name))||v.find(x=>x.localService)||v[0];
-  if(pref) u.voice=pref;
+  // voz NORMAL do navegador (padrão, velocidade 1) — sem trocar a voz
+  const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=1;
   u.onend=voltaMusica; u.onerror=voltaMusica;              // música volta quando a voz TERMINA
   clearTimeout(window._vozTimer); window._vozTimer=setTimeout(voltaMusica,8000); // reserva, se o navegador não avisar o fim
   setTimeout(()=>speechSynthesis.speak(u),800); // fala depois do apito terminar, não junto
@@ -550,8 +539,23 @@ const XMAS_SONGS=[
   ["D4",1],["G4",1],["G4",.5],["A4",.5],["G4",.5],["F#4",.5],["E4",1],["C4",1],["E4",1],
   ["A4",1],["A4",.5],["B4",.5],["A4",.5],["G4",.5],["F#4",1],["D4",1],["D4",1],
   ["B4",1],["B4",.5],["C5",.5],["B4",.5],["A4",.5],["G4",1],["E4",1],["D4",.5],["D4",.5],["E4",1],["A4",1],["F#4",1],["G4",3]]},
+ {bpm:150,n:[ // Noite Feliz (Silent Night)
+  ["G4",1.5],["A4",.5],["G4",1],["E4",3],["G4",1.5],["A4",.5],["G4",1],["E4",3],
+  ["D5",2],["D5",1],["B4",3],["C5",2],["C5",1],["G4",3],
+  ["A4",2],["A4",1],["C5",1.5],["B4",.5],["A4",1],["G4",1.5],["A4",.5],["G4",1],["E4",3],
+  ["A4",2],["A4",1],["C5",1.5],["B4",.5],["A4",1],["G4",1.5],["A4",.5],["G4",1],["E4",3],
+  ["D5",2],["D5",1],["F5",1.5],["D5",.5],["B4",1],["C5",3],["E5",3],
+  ["C5",1],["G4",1],["E4",1],["G4",1.5],["F4",.5],["D4",1],["C4",4]]},
+ {bpm:190,n:[ // Deck the Halls
+  ["D5",1.5],["C5",.5],["B4",1],["A4",1],["G4",1],["A4",1],["B4",1],["G4",1],["A4",.5],["B4",.5],["C5",.5],["A4",.5],["B4",1.5],["A4",.5],["G4",1],["F#4",1],["G4",2],
+  ["D5",1.5],["C5",.5],["B4",1],["A4",1],["G4",1],["A4",1],["B4",1],["G4",1],["A4",.5],["B4",.5],["C5",.5],["A4",.5],["B4",1.5],["A4",.5],["G4",1],["F#4",1],["G4",2]]},
+ {bpm:150,n:[ // Joy to the World
+  ["C5",2],["B4",1.5],["A4",.5],["G4",3],["F4",1],["E4",2],["D4",2],["C4",3],
+  ["G4",1],["A4",3],["A4",1],["B4",3],["B4",1],["C5",4]]},
+ {bpm:140,n:[ // O Christmas Tree (O Tannenbaum)
+  ["D4",1],["G4",1.5],["G4",.5],["G4",1.5],["A4",.5],["B4",1.5],["B4",.5],["B4",1.5],["A4",.5],["B4",1],["C5",1],["F#4",1],["A4",1],["G4",2]]},
 ];
-const NOTE_HZ={"C4":261.63,"D4":293.66,"E4":329.63,"F#4":369.99,"G4":392,"A4":440,"B4":493.88,"C5":523.25,"D5":587.33,"E5":659.25,"F5":698.46,"G5":783.99};
+const NOTE_HZ={"C4":261.63,"D4":293.66,"E4":329.63,"F4":349.23,"F#4":369.99,"G4":392,"A4":440,"B4":493.88,"C5":523.25,"D5":587.33,"E5":659.25,"F5":698.46,"G5":783.99};
 let songBus=null, songIdx=0;
 /* toda a música passa por UM canal (musicBus). Mutar = desligar esse canal:
    as notas já agendadas morrem junto. Antes o mudo só "congelava" o áudio e,
@@ -569,9 +573,11 @@ function playXmas(){
   if(!musicOn) return;
   if(songBus){ try{ songBus.disconnect(); }catch{} } // corta o que estava agendado (evita sobrepor ao voltar pra aba)
   songBus=AC.createGain(); songBus.gain.value=0.6; songBus.connect(musicOut());
-  const s=XMAS_SONGS[songIdx++%XMAS_SONGS.length], beat=60/s.bpm; let t=AC.currentTime+.2;
+  // loop infinito: quando uma música acaba, sorteia OUTRA (nunca repete a mesma em seguida)
+  let prox=Math.floor(Math.random()*XMAS_SONGS.length); if(XMAS_SONGS.length>1&&prox===songIdx) prox=(prox+1)%XMAS_SONGS.length; songIdx=prox;
+  const s=XMAS_SONGS[songIdx], beat=60/s.bpm; let t=AC.currentTime+.2;
   for(const [nm,b] of s.n){ const d=b*beat; bell(songBus,NOTE_HZ[nm],t,d); t+=d; }
-  padTimer=setTimeout(playXmas,(t-AC.currentTime+4)*1000); // 4 s de respiro e vem a próxima
+  padTimer=setTimeout(playXmas,(t-AC.currentTime+2.5)*1000); // 2,5 s de respiro e vem a próxima
 }
 function startPad(){
 if(!musicOn) return;
@@ -587,9 +593,10 @@ function restartPad(){ killMusic(); if(!falando) startPad(); }
 function stopMusic(){ musicOn=false; localStorage.setItem("music","0"); killMusic(); $("musicBtn").textContent="🔇"; }
 function pauseMusic(){ killMusic(); }
 function resumeMusic(){ if(!musicOn||!AC||falando) return; if(AC.state==="suspended") AC.resume(); restartPad(); }
-document.addEventListener("visibilitychange",()=>{ if(document.hidden) pauseMusic(); else resumeMusic(); });
-window.addEventListener("blur",()=>pauseMusic());
-window.addEventListener("focus",()=>resumeMusic());
+/* a música segue em loop mesmo trocando de janela/aba (antes parava ao clicar
+   fora do painel e parecia que "acabou"). Só reinicia o áudio se o navegador
+   o suspendeu sozinho. */
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&musicOn&&AC&&AC.state==="suspended"){ AC.resume(); restartPad(); } });
 /* música: respeita quem desligou. Antes ela religava sozinha no 1º clique
    de cada visita mesmo com o 🔇 escolhido. */
 const musicOff=()=>localStorage.getItem("music")==="0";
@@ -805,34 +812,35 @@ Ticket ${fmt1(d.ticket)} • Ontem: ${d.ySales} vendas • ${fmt(d.yTotal)} (${c
 Melhor horário: <b>${d.bestHour||"—"}</b> • ${d.distinct} itens • Top: <b>${d.top?d.top.name+" ("+d.top.vendas+"x)":"—"}</b>`;
 }catch{ $("dailyBox").innerHTML="<b>📊 Análise de hoje</b><span class='msg'>Indisponível no momento.</span>"; }
 }
-function chatSave(role,text){
-try{
-const h=JSON.parse(localStorage.getItem("chat_hist")||"[]");
-h.push({role,text,at:Date.now()});
-localStorage.setItem("chat_hist",JSON.stringify(h.slice(-40)));
-}catch{}
+/* conversa salva POR USUÁRIO: cada navegador/aparelho tem seu id e a conversa
+   fica guardada no servidor (volta inteira ao abrir o painel de novo). */
+const CHAT_ID=(()=>{ let c=localStorage.getItem("chat_id"); if(!c||!/^[a-z0-9]{8,40}$/i.test(c)){ c=(crypto.randomUUID?crypto.randomUUID().replace(/-/g,""):Math.random().toString(36).slice(2)+Date.now().toString(36)); localStorage.setItem("chat_id",c); } return c; })();
+const BOAS_VINDAS="Olá! 🎄 Pergunte qualquer coisa: vendas de hoje, ontem ou do mês, melhores itens e horários, compradores, saldo, pendentes, saques, cargos, itens novos… ou coisas de fora do grupo também.";
+// texto da IA: escapa e mantém **negrito** e quebras de linha
+const fmtMsg=(t)=>escHtml(t).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/\n/g,"<br>");
+function chatPinta(h){
+  if(!h.length) h=[{role:"b",text:BOAS_VINDAS}];
+  $("chatLog").innerHTML=h.map(m=>`<div class="${m.role==="u"?"u":"b"}"><span>${fmtMsg(m.text)}</span></div>`).join("");
+  $("chatLog").scrollTop=$("chatLog").scrollHeight;
 }
-function loadChatHistory(){
-let h=[]; try{ h=JSON.parse(localStorage.getItem("chat_hist")||"[]"); }catch{}
-if(!h.length) h=[{role:"b",text:"Olá! Pergunte qualquer coisa sobre o grupo: saldo, membros, produtos, vendas, horários."}];
-$("chatLog").innerHTML=h.map(m=>m.role==="u"?`<div class="u"><span>${m.text.replace(/</g,"&lt;")}</span></div>`:`<div class="b"><span>${m.text.replace(/</g,"&lt;")}</span></div>`).join("");
-$("chatLog").scrollTop=9999;
+async function loadChatHistory(){
+  let h=[]; try{ h=JSON.parse(localStorage.getItem("chat_hist")||"[]"); }catch{}
+  chatPinta(h);
+  try{ const j=await (await api("/api/chat/history?cid="+CHAT_ID)).json(); if(j.items&&j.items.length){ chatPinta(j.items); localStorage.setItem("chat_hist",JSON.stringify(j.items.slice(-60))); } }catch{}
 }
-function clearChat(){ localStorage.removeItem("chat_hist"); loadChatHistory(); }
+async function clearChat(){ localStorage.removeItem("chat_hist"); try{ await api("/api/chat/history?cid="+CHAT_ID,{method:"DELETE"}); }catch{} chatPinta([]); }
 async function sendChat(){
 const inp=$("chatIn"); const msg=inp.value.trim(); if(!msg) return; inp.value="";
-$("chatLog").innerHTML+=`<div class="u"><span>${msg.replace(/</g,"&lt;")}</span></div>`;
-chatSave("u",msg);
-$("chatLog").scrollTop=9999;
+const log=$("chatLog");
+log.insertAdjacentHTML("beforeend",`<div class="u"><span>${fmtMsg(msg)}</span></div>`);
 const tp=document.createElement("div"); tp.className="b"; tp.innerHTML='<span class="tdots"><i></i><i></i><i></i></span>';
-$("chatLog").appendChild(tp); $("chatLog").scrollTop=9999;
+log.appendChild(tp); log.scrollTop=log.scrollHeight;
 let j={};
-try{
-let hist=[]; try{ hist=JSON.parse(localStorage.getItem("chat_hist")||"[]").slice(-6); }catch{}
-j=await (await api("/api/chat",{method:"POST",body:JSON.stringify({message:msg,history:hist})})).json(); }catch{}
-tp.outerHTML=`<div class="b"><span>${((j&&j.reply)||"...").replace(/</g,"&lt;")}</span></div>`;
-chatSave("b",(j&&j.reply)||"...");
-$("chatLog").scrollTop=9999;
+try{ j=await (await api("/api/chat",{method:"POST",body:JSON.stringify({message:msg,chatId:CHAT_ID})})).json(); }catch{}
+const resp=(j&&j.reply)||"Não consegui responder agora. Tente de novo.";
+tp.outerHTML=`<div class="b"><span>${fmtMsg(resp)}</span></div>`;
+try{ const h=JSON.parse(localStorage.getItem("chat_hist")||"[]"); h.push({role:"u",text:msg},{role:"b",text:resp}); localStorage.setItem("chat_hist",JSON.stringify(h.slice(-60))); }catch{}
+log.scrollTop=log.scrollHeight;
 }
 $("chatIn").addEventListener("keydown",e=>{ if(e.key==="Enter") sendChat(); });
 

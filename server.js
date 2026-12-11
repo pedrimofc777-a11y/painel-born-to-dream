@@ -397,7 +397,8 @@ setInterval(() => { if (partialFails.size > 40) partialFails.clear(); }, 10 * 60
     store: store.status(),
     cache: { mem: cache.size, hits: cacheHits, misses: cacheMisses },
     roblox: COOKIE_RAW ? "cookie-ok" : "sem-cookie",
-    ia: !!(OPENAI_API_KEY || AI_PROVIDER),
+    ia: !!OPENAI_API_KEY || AI_PROVIDER !== "off", // sem chave usa a IA gratuita
+    iaFonte: OPENAI_API_KEY ? "openai" : AI_PROVIDER === "off" ? "desligada" : (POLL_KEY ? "pollinations (com chave)" : "pollinations (gratuita, com limite)"),
   });
 });
 
@@ -1542,7 +1543,10 @@ app.post("/api/access-log", async (req, res) => {
   acessoAvisado.set(dk, Date.now());
   for (const [k, t] of acessoAvisado) if (Date.now() - t > 2 * 3600 * 1000) acessoAvisado.delete(k);
   store.write("acessoAvisado", Object.fromEntries(acessoAvisado)).catch(() => {});
-  if (global.__btdNotifyAccess) {
+  /* o aviso antigo "ACESSO AO PAINEL" no canal do bot foi DESLIGADO: os logins
+     agora vão só pelo webhook próprio (LOGIN_WEBHOOK_URL). Para religar, use
+     ACCESS_NOTIFY=1 no .env. O /ips continua registrando tudo. */
+  if (process.env.ACCESS_NOTIFY === "1" && global.__btdNotifyAccess) {
     let geo = null;
     try { geo = await geoLookup(ip); } catch {}
     setTimeout(() => { try { global.__btdNotifyAccess({ ip, ua, page, when, geo }); } catch {} }, 300);
@@ -1643,13 +1647,13 @@ function descreverAudit(tipo, d) {
   const item = dv(d, "AssetName", "ItemName", "TargetName") || (dv(d, "AssetId") ? "#" + dv(d, "AssetId") : "");
   const valor = dv(d, "Amount");
   const moeda = valor != null ? (String(dv(d, "CurrencyType") || "").match(/1|robux/i) || !dv(d, "CurrencyType") ? "R$ " : "") + Number(valor).toLocaleString("pt-BR") : "";
-  if (t.includes("payout")) return { emoji: "💸", cat: "dinheiro", titulo: "Saque / pagamento", texto: [moeda, alvo && "para " + alvo, dv(d, "ItemDescription")].filter(Boolean).join(" • ") };
+  if (t.includes("payout")) return { emoji: "💸", cat: "dinheiro", saque: true, valor: valor != null ? Number(valor) || 0 : null, titulo: "Saque / pagamento", texto: [moeda, alvo && "para " + alvo, dv(d, "ItemDescription")].filter(Boolean).join(" • ") };
   if (t === "spendgroupfunds") {
     const desc = String(dv(d, "ItemDescription") || "");
     const saque = /payout|pagamento|saque/i.test(desc);
-    // "one-time payout of Robux from group funds to Fulano" → "R$ 168 para Fulano"
-    const para = (desc.match(/\bto\s+(\S+)\s*$/i) || [])[1];
-    return { emoji: saque ? "💸" : "🧾", cat: "dinheiro", titulo: saque ? "Saque / pagamento" : "Gasto de Robux do grupo", texto: saque && para ? `${moeda} para ${para}` : [moeda, desc].filter(Boolean).join(" • ") };
+    // "one-time payout of Robux from group funds to Fulano (168)" → "R$ 168 para Fulano"
+    const para = (desc.match(/\bto\s+(.+?)(?:\s*\(\s*[\d.,]+\s*\))?\s*$/i) || [])[1];
+    return { emoji: saque ? "💸" : "🧾", cat: "dinheiro", saque, valor: valor != null ? Number(valor) || 0 : null, titulo: saque ? "Saque / pagamento" : "Gasto de Robux do grupo", texto: saque && para ? `${moeda} para ${para}` : [moeda, desc].filter(Boolean).join(" • ") };
   }
   if (t === "adjustcurrencyamounts") return { emoji: "💱", cat: "dinheiro", titulo: "Ajuste de saldo", texto: moeda };
   if (t === "assignrole" || t === "unassignrole") return { emoji: "🎖️", cat: "cargos", titulo: t === "assignrole" ? "Deu cargo" : "Tirou cargo", texto: `${dv(d, "RoleSetName", "NewRoleSetName", "RoleName") || "?"} ${t === "assignrole" ? "→" : "de"} ${alvo || "?"}` };
@@ -1757,8 +1761,22 @@ app.get("/api/audit", async (req, res) => {
     if (cat) items = items.filter((x) => x.cat === cat);
     if (q) items = items.filter((x) => (x.ator.nome + " " + x.titulo + " " + x.texto).toLowerCase().includes(q));
     const porCat = {};
-    for (const x of auditoria.items) porCat[x.cat] = (porCat[x.cat] || 0) + 1;
-    res.json({ total: auditoria.items.length, at: auditoria.at, erro: auditoria.erro, fonte: auditoria.fonte, porCat, saquesMes: await saquesDoMes(), items: items.slice(0, lim) });
+    const mes = spDateKey(new Date()).slice(0, 7), hoje = spDateKey(new Date());
+    let saqMes = 0, saqQtd = 0, acoesHoje = 0;
+    for (const x of auditoria.items) {
+      porCat[x.cat] = (porCat[x.cat] || 0) + 1;
+      const dia = spDateKey(x.created);
+      if (dia === hoje) acoesHoje++;
+      // saques somados do PRÓPRIO log (o resumo do Roblox nem sempre traz esse total)
+      const ehSaque = x.saque != null ? x.saque : /saque/i.test(x.titulo || "");
+      if (ehSaque && dia.slice(0, 7) === mes) {
+        saqQtd++;
+        saqMes += x.valor != null ? x.valor : Number(String(x.texto || "").replace(/^R\$\s*/, "").split(/\s/)[0].replace(/\./g, "").replace(",", ".")) || 0;
+      }
+    }
+    const resumo = saqQtd ? null : await saquesDoMes();
+    res.json({ total: auditoria.items.length, at: auditoria.at, erro: auditoria.erro, fonte: auditoria.fonte, porCat, acoesHoje,
+      saquesMes: saqQtd ? saqMes : resumo, saquesQtd: saqQtd, items: items.slice(0, lim) });
   } catch (e) {
     L.warn("audit falhou", { err: e && e.message });
     res.status(500).json({ error: "Falha interna." });
@@ -1927,9 +1945,123 @@ async function askAI(history, message, ctx) {
     return txt ? txt.trim().slice(0, 900) : null;
   } catch { return null; }
 }
+/* ═══════════ ASSISTENTE: conversa salva por usuário + IA com tudo do grupo ═══════════
+   - cada navegador tem um "chatId" (fica no aparelho); a conversa é guardada no
+     servidor com esse id e volta quando a pessoa abre o painel de novo;
+   - a IA recebe um retrato COMPLETO e atual do grupo (vendas de hoje/ontem/7/30/90
+     dias, horários, itens, compradores, saldo, pendentes, catálogo, logs, membros)
+     + a data/hora de agora;
+   - perguntas sobre coisas de fora (notícias, cotação, Roblox em geral...) usam
+     pesquisa na internet quando a IA configurada permite. */
+const POLL_KEY = process.env.POLLINATIONS_KEY || process.env.POLLINATIONS_API_KEY || "";
+const validCid = (c) => /^[a-z0-9]{8,40}$/i.test(String(c || ""));
+async function lerChat(cid) { return validCid(cid) ? (await store.read("chat:" + cid, [])) || [] : []; }
+async function salvarChat(cid, pergunta, resposta) {
+  if (!validCid(cid)) return;
+  const h = await lerChat(cid);
+  h.push({ role: "u", text: String(pergunta).slice(0, 1500), at: Date.now() }, { role: "b", text: String(resposta).slice(0, 4000), at: Date.now() });
+  await store.write("chat:" + cid, h.slice(-120));
+}
+app.get("/api/chat/history", async (req, res) => {
+  res.json({ items: await lerChat(req.query.cid) });
+});
+app.delete("/api/chat/history", async (req, res) => {
+  if (validCid(req.query.cid)) await store.write("chat:" + req.query.cid, []);
+  res.json({ ok: true });
+});
+const precisaWeb = (q) => /\b(noticia|noticias|novidade|cotacao|dolar|euro|bitcoin|clima|previsao do tempo|pesquis|google|internet|site|atualiza|update|evento|lancamento|quem e|o que e|como funciona|preco do|quanto custa|roblox (anunciou|lancou|mudou)|tendencia|trend|hoje no mundo)\b/.test(q);
+function retratoGrupo(txs, gr, ba) {
+  const hoje = spDateKey(new Date());
+  const diaN = (n) => spDateKey(new Date(Date.now() - n * 86400000));
+  const soma = (l) => l.reduce((s, t) => s + getRobux(t), 0);
+  const janela = (n) => { const c = diaN(n - 1); const l = txs.filter((t) => spDateKey(t.created) >= c); return { vendas: l.length, robux: soma(l), ticket: l.length ? Math.round((soma(l) / l.length) * 100) / 100 : 0 }; };
+  const deDia = (k) => { const l = txs.filter((t) => spDateKey(t.created) === k); return { vendas: l.length, robux: soma(l) }; };
+  const c30 = diaN(29), m30 = txs.filter((t) => spDateKey(t.created) >= c30);
+  const rk = {}, bu = {}, hr = Array.from({ length: 24 }, () => ({ v: 0, r: 0 })), dia = {};
+  m30.forEach((t) => {
+    const a = getAsset(t), ag = t.agent || {};
+    rk[a.name] = rk[a.name] || { item: a.name, vendas: 0, robux: 0 }; rk[a.name].vendas++; rk[a.name].robux += getRobux(t);
+    const b = ag.name || "?"; bu[b] = bu[b] || { comprador: b, compras: 0, robux: 0 }; bu[b].compras++; bu[b].robux += getRobux(t);
+    const h = spHour(t.created); hr[h].v++; hr[h].r += getRobux(t);
+    const k = spDateKey(t.created); dia[k] = (dia[k] || 0) + getRobux(t);
+  });
+  const ult = txs.slice(0, 15).map((t) => { const a = getAsset(t); return { item: a.name, comprador: (t.agent || {}).name, robux: getRobux(t), quando: new Date(t.created).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) }; });
+  const pend = txs.filter((t) => t.isPending);
+  const libera = {};
+  pend.forEach((t) => { const k = spDateKey(new Date(new Date(t.created).getTime() + 30 * 86400000)); libera[k] = (libera[k] || 0) + getRobux(t); });
+  const aVendaLista = catalogo.items.filter(aVenda);
+  const vendidos = new Set(Object.keys(rk));
+  return {
+    agora: new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", weekday: "long", day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " (horário de Brasília)",
+    grupo: { nome: gr.name || gr.displayName || "Born to Dream", id: GROUP_ID, membros: gr.memberCount ?? null, dono: gr.owner ? `${gr.owner.displayName} (@${gr.owner.username})` : null, descricao: String(gr.description || "").slice(0, 300), mural: gr.shout ? String(gr.shout.body || "").slice(0, 200) : null },
+    dinheiro: { saldoDisponivel: ba.disponivel, pendenteTotal: ba.pendente, proximasLiberacoes: Object.entries(libera).sort().slice(0, 8).map(([d, r]) => ({ data: d, robux: r })) },
+    vendas: { hoje: deDia(hoje), ontem: deDia(diaN(1)), ultimos7: janela(7), ultimos30: janela(30), ultimos90: janela(90), historicoLidoDias: arquivoDias ? arquivoDias() : null },
+    porDia30: Object.entries(dia).sort().map(([d, r]) => ({ d, r })),
+    porHora30: hr.map((x, i) => ({ h: i, vendas: x.v, robux: x.r })).filter((x) => x.vendas),
+    topItens30: Object.values(rk).sort((a, b) => b.robux - a.robux).slice(0, 15),
+    topCompradores30: Object.values(bu).sort((a, b) => b.robux - a.robux).slice(0, 10),
+    ultimasVendas: ult,
+    catalogo: { itensAVenda: aVendaLista.length, maisNovos: aVendaLista.slice(0, 10).map((i) => ({ nome: i.name, preco: i.price, publicado: i.created })), semVenda30d: aVendaLista.filter((i) => !vendidos.has(i.name)).length },
+    logsDoGrupo: auditoria.items.slice(0, 20).map((x) => ({ acao: x.titulo, detalhe: x.texto, por: x.ator.nome, quando: x.created })),
+  };
+}
+async function perguntarIA(historico, pergunta, retrato, web) {
+  const sistema = "Você é a assistente do painel do grupo Roblox \"Born to Dream\" (loja de UGC: cabelos e acessórios). " +
+    "Responda em português do Brasil, de forma clara e direta (pode usar listas curtas). Valores são Robux (o painel mostra como R$). " +
+    "Use os DADOS ATUAIS abaixo para qualquer pergunta sobre o grupo — eles são a verdade e foram lidos agora. " +
+    "Para perguntas de fora do grupo, use seu conhecimento" + (web ? " e a pesquisa na internet" : "") + "; se algo depender de informação recente que você não tem, diga isso. " +
+    "Nunca invente números do grupo. DADOS ATUAIS: " + JSON.stringify(retrato);
+  const hist = (historico || []).slice(-12).map((m) => ({ role: m.role === "u" ? "user" : "assistant", content: String(m.text || "").slice(0, 1500) }));
+  const msgs = [{ role: "system", content: sistema }, ...hist, { role: "user", content: String(pergunta).slice(0, 1500) }];
+  // 1) OpenAI (com pesquisa na web quando a pergunta pede)
+  if (OPENAI_API_KEY) {
+    try {
+      if (web) {
+        const r = await fetch("https://api.openai.com/v1/responses", {
+          method: "POST", signal: AbortSignal.timeout(45000),
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + OPENAI_API_KEY },
+          body: JSON.stringify({ model: OPENAI_MODEL, input: msgs, tools: [{ type: "web_search_preview" }], max_output_tokens: 700 }),
+        });
+        const d = await readJson(r);
+        const txt = d.output_text || (d.output || []).flatMap((o) => o.content || []).filter((c) => c.type === "output_text").map((c) => c.text).join("\n");
+        if (r.ok && txt) return { texto: txt.trim(), fonte: "openai+web" };
+      }
+      const r = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST", signal: AbortSignal.timeout(35000),
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + OPENAI_API_KEY },
+        body: JSON.stringify({ model: OPENAI_MODEL, messages: msgs, max_tokens: 700, temperature: 0.4 }),
+      });
+      const d = await readJson(r);
+      const txt = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+      if (txt) return { texto: txt.trim(), fonte: "openai" };
+    } catch (e) { L.warn("IA openai falhou", { err: e && e.message }); }
+  }
+  // 2) Pollinations (gratuita; com POLLINATIONS_KEY fica sem limite e pesquisa na web)
+  if (AI_PROVIDER !== "off") {
+    for (const model of web && POLL_KEY ? ["searchgpt", "openai"] : ["openai"]) {
+      try {
+        const r = await fetch("https://text.pollinations.ai/openai", {
+          method: "POST", signal: AbortSignal.timeout(45000),
+          headers: { "Content-Type": "application/json", ...(POLL_KEY ? { Authorization: "Bearer " + POLL_KEY } : {}) },
+          body: JSON.stringify({ model, messages: msgs, private: true }),
+        });
+        if (r.status === 402 || r.status === 429) return { ocupada: true };
+        const d = await readJson(r);
+        const txt = d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content;
+        if (r.ok && txt) return { texto: String(txt).trim(), fonte: "pollinations" + (model === "searchgpt" ? "+web" : "") };
+      } catch (e) { L.warn("IA pollinations falhou", { err: e && e.message }); }
+    }
+  }
+  return null;
+}
+
 // Conversa com a assistente (usa os números reais do grupo)
 app.post("/api/chat", async (req, res) => {
   const raw = ((req.body || {}).message || "").toString();
+  const cid = (req.body || {}).chatId;
+  // toda resposta (IA ou regra pronta) fica salva na conversa desse usuário
+  const jsonOrig = res.json.bind(res);
+  res.json = (o) => { if (o && o.reply && raw.trim()) salvarChat(cid, raw, o.reply).catch(() => {}); return jsonOrig(o); };
   const q = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const has = (...words) => words.some((w) => q.includes(w.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")));
   try {
@@ -1972,13 +2104,13 @@ app.post("/api/chat", async (req, res) => {
     const top = (ga.ranking || [])[0];
     const last = (ga.transactions || [])[0];
     if (!q.trim()) return res.json({ reply: "O que quer saber sobre o grupo?" });
-    if (OPENAI_API_KEY) {
-      const ai = await askAI(req.body.history || [], raw, { ga, gr, ba, todayTx, best, top, last });
-      if (ai) return res.json({ reply: ai, ia: true });
-    }
-    if (AI_PROVIDER === "pollinations") {
-      const ai = await askFreeAI(raw, { ga, gr, ba, todayTx });
-      if (ai) return res.json({ reply: ai, ia: true });
+    {
+      let retrato = null;
+      try { retrato = retratoGrupo(txs, gr, ba); } catch (e) { L.warn("retrato do grupo falhou", { err: e && e.message }); }
+      const historico = validCid(cid) ? await lerChat(cid) : (Array.isArray(req.body.history) ? req.body.history : []);
+      const ai = retrato ? await perguntarIA(historico, raw, retrato, precisaWeb(q)) : null;
+      if (ai && ai.texto) return res.json({ reply: ai.texto.slice(0, 4000), ia: true, fonte: ai.fonte });
+      if (ai && ai.ocupada) var iaOcupada = true; // segue nas respostas prontas abaixo
     }
     if (has("ultim") && has("venda")) {
       const t = (ga.transactions || [])[0];
@@ -2101,6 +2233,7 @@ app.post("/api/chat", async (req, res) => {
     if (has("oi", "ola", "olá", "bom dia", "boa", "e ai", "e aí")) {
       return res.json({ reply: "Olá! Pergunte sobre saldo, membros, dono, produtos, ticket médio, melhor dia ou vendas de hoje." });
     }
+    if (typeof iaOcupada !== "undefined" && iaOcupada) return res.json({ reply: "A IA gratuita está ocupada (limite de 1 resposta a cada ~45 s). Tente de novo em 1 minuto — ou coloque uma POLLINATIONS_KEY/OPENAI_API_KEY no Render para responder sem limite." });
     return res.json({ reply: "Posso responder sobre: última venda, hoje/ontem, melhor e pior dia, top 3, quem mais comprou, saldo, pendentes, quando libera, projeção do mês, membros, dono e resumo. O que quer saber?" });
   } catch { return res.json({ reply: "Tive um problema ao buscar os números. Tente de novo em instantes." }); }
 });

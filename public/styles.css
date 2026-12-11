@@ -109,3 +109,30 @@ body.natal footer::after{content:" • 🎄 Boas festas!";color:var(--xmas-gold)
 
 /* aba Logs */
 #logCards{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}#logCards .card strong{font-size:24px}#logList a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+
+/* ── celular: nada pode passar da largura da tela ── */
+@media(max-width:720px){
+  html,body{max-width:100%;overflow-x:hidden}
+  .sidebar{overflow-x:hidden}
+  .sidebar nav{min-width:0}
+  .nav{min-width:0!important;flex:1 1 0;padding:7px 1px;font-size:15px}
+  .nav span{display:block!important;font-size:8.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+  .sidebar-bottom{display:none!important}
+  .top-btns{display:flex;flex-wrap:wrap;gap:6px}
+  .top-btns .iconbtn{flex:1 1 0;min-width:0}
+  .period input[type=date]{min-width:130px}
+  #logList>div{padding:10px 2px!important}
+  #logCards{grid-template-columns:repeat(2,1fr)!important}
+  #logCards .card strong{font-size:20px}
+  .chat #chatLog{max-height:58vh}
+  .chat #chatLog span{max-width:88%}
+  #chatIn{font-size:16px} /* evita o zoom automático do iPhone ao tocar no campo */
+  input,select,textarea{font-size:16px}
+  .datatable{min-width:0}
+  img,canvas,svg,video{max-width:100%}
+}
+@media(max-width:720px){
+  .grid>*,.lower>*,.cols2>*,.cards>*,.panel,.product{min-width:0}
+  .product>div,.product small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .period input[type=date]{min-width:120px;max-width:150px}
+}
