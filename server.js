@@ -301,6 +301,45 @@ app.get("/api/me", (req, res) => {
   res.json({ authed: true, since: Date.now() });
 });
 
+/* ── log de login num webhook do Discord SEPARADO (LOGIN_WEBHOOK_URL no .env) ──
+   O link do webhook NUNCA vai no código: o repositório é público e quem tiver o
+   link posta no canal. Senha: mostra a das tentativas ERRADAS; na certa mostra
+   "correta (oculta)" — mandar a PANEL_PASS pro Discord vazaria a senha. */
+const LOGIN_WEBHOOK_URL = (process.env.LOGIN_WEBHOOK_URL || "").trim();
+let loginHookChain = Promise.resolve(); // fila: respeita o limite do webhook em rajada
+function loginWebhook(req, ok, pass) {
+  if (!/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\//.test(LOGIN_WEBHOOK_URL)) return;
+  const ip = guard.clientIp(req);
+  const ua = String(req.headers["user-agent"] || "?").slice(0, 200);
+  const when = new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  // tira crases e quebras: a senha aparece crua dentro de `código`, sem virar formatação
+  const senha = ok ? "✅ correta (oculta)" : "`" + (pass.replace(/[`\r\n]/g, "·").slice(0, 80) || "(vazia)") + "`";
+  loginHookChain = loginHookChain.then(async () => {
+    let geo = null;
+    try { geo = await geoLookup(ip); } catch {}
+    const onde = geo ? [geo.city, geo.region, geo.country].filter(Boolean).join(", ") : "indisponível";
+    const body = {
+      username: "Login do painel",
+      embeds: [{
+        title: ok ? "🔓 Login com sucesso" : "⛔ Tentativa de login falhou",
+        color: ok ? 0x3ba55d : 0xe74c3c,
+        fields: [
+          { name: "IP", value: "`" + ip + "`", inline: true },
+          { name: "Local aproximado", value: onde, inline: true },
+          { name: "Hora (SP)", value: when, inline: true },
+          { name: "Senha usada", value: senha, inline: false },
+          { name: "Dispositivo", value: ua, inline: false },
+        ],
+        timestamp: new Date().toISOString(),
+      }],
+    };
+    const r = await fetch(LOGIN_WEBHOOK_URL, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) });
+    if (r.status === 429) await delay(Math.min((Number(r.headers.get("retry-after")) || 2) * 1000, 10000));
+    else if (!r.ok) L.warn("webhook de login falhou", { status: r.status });
+    await delay(600);
+  }).catch((e) => L.warn("webhook de login falhou", { err: e && e.message }));
+}
+
 app.post("/api/login", (req, res) => {
   const pass = String((req.body || {}).password || "");
   if (!PANEL_PASS) {
@@ -308,11 +347,13 @@ app.post("/api/login", (req, res) => {
   }
   if (!guard.safeEqual(pass, PANEL_PASS)) {
     L.warn("login falhou", { ip: guard.clientIp(req) });
+    loginWebhook(req, false, pass);
     // atraso fixo: deixa força bruta ~1 s mais cara por tentativa, sem afetar quem acerta
     return setTimeout(() => res.status(401).json({ error: "Senha incorreta." }), 1000);
   }
   guard.setSession(res, "painel");
   L.info("login ok", { ip: guard.clientIp(req) });
+  loginWebhook(req, true, "");
   res.json({ ok: true });
 });
 
@@ -1404,6 +1445,75 @@ app.post("/api/access-log", async (req, res) => {
   }
 });
 
+/* ═══════════ CATÁLOGO: todos os itens publicados pelo grupo ═══════════
+   Antes o bot só conhecia os itens que apareciam no top 10 de vendas de 30
+   dias — item recém-publicado (sem venda ainda) nunca aparecia no /produto.
+   Agora lemos o catálogo inteiro do grupo e relemos a cada 10 min: item novo
+   entra sozinho na lista e é anunciado no Discord. */
+const CATALOG_URL = `https://catalog.roblox.com/v2/search/items/details?CreatorType=2&CreatorTargetId=${encodeURIComponent(GROUP_ID)}&Limit=120&SortType=3&IncludeNotForSale=true`;
+const catalogo = { items: [], at: 0, rodando: false };
+try {
+  const salvo = loadJsonFile(path.join(DATA_DIR, "catalog.json"), null);
+  if (salvo && Array.isArray(salvo.items)) { catalogo.items = salvo.items; catalogo.at = salvo.at || 0; }
+} catch {}
+function compactItem(i) {
+  return {
+    id: String(i.id), name: i.name || "Item", price: i.price ?? i.lowestPrice ?? null,
+    created: i.itemCreatedUtc || null, type: (i.taxonomy && i.taxonomy[0] && i.taxonomy[0].taxonomyName) || null,
+    favorites: i.favoriteCount ?? null, itemType: i.itemType || "Asset",
+  };
+}
+async function refreshCatalog() {
+  if (catalogo.rodando) return catalogo.items;
+  catalogo.rodando = true;
+  try {
+    const todos = new Map();
+    let cursor = "";
+    for (let pag = 0; pag < 25; pag++) {
+      const g = await pubGet(CATALOG_URL + (cursor ? "&Cursor=" + encodeURIComponent(cursor) : ""), 3);
+      if (!g.ok) {
+        L.warn("catálogo: página falhou", { pag: pag + 1, status: g.status });
+        if (!todos.size) return catalogo.items; // nada lido: mantém a lista anterior
+        break;                                   // parcial: junta com a anterior abaixo
+      }
+      for (const i of (g.data.data || [])) todos.set(String(i.id), compactItem(i));
+      cursor = g.data.nextPageCursor || "";
+      if (!cursor) break;
+      await delay(800);
+    }
+    const parcial = !!cursor;
+    const antes = new Set(catalogo.items.map((i) => i.id));
+    // leitura parcial nunca APAGA item: só acrescenta/atualiza
+    if (parcial) for (const i of catalogo.items) if (!todos.has(i.id)) todos.set(i.id, i);
+    const lista = [...todos.values()].sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
+    const novos = antes.size ? lista.filter((i) => !antes.has(i.id)) : []; // 1ª leitura não anuncia nada
+    catalogo.items = lista; catalogo.at = Date.now();
+    saveJsonFile(path.join(DATA_DIR, "catalog.json"), { items: lista, at: catalogo.at });
+    store.write("catalog", { items: lista, at: catalogo.at }).catch(() => {});
+    for (const i of novos.slice(0, 10)) {
+      logEvent("produto", `Novo item publicado: ${i.name}`, { assetId: i.id });
+      if (global.__btdNotifyNewItem) { try { await global.__btdNotifyNewItem(i); } catch {} }
+    }
+    if (novos.length) L.info("catálogo: itens novos", { n: novos.length });
+    return lista;
+  } catch (e) {
+    L.warn("catálogo falhou", { err: e && e.message });
+    return catalogo.items;
+  } finally { catalogo.rodando = false; }
+}
+// GET /api/catalog?q=texto  — lista de itens do grupo (mais novos primeiro)
+app.get("/api/catalog", async (req, res) => {
+  if (!catalogo.items.length) {
+    const salvo = await store.read("catalog", null);
+    if (salvo && Array.isArray(salvo.items) && salvo.items.length) { catalogo.items = salvo.items; catalogo.at = salvo.at || 0; }
+    else await refreshCatalog();
+  } else if (Date.now() - catalogo.at > 10 * 60 * 1000) refreshCatalog().catch(() => {});
+  const q = String(req.query.q || "").toLowerCase().trim();
+  const lim = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 500);
+  const items = q ? catalogo.items.filter((i) => i.name.toLowerCase().includes(q) || i.id === q) : catalogo.items;
+  res.json({ total: catalogo.items.length, at: catalogo.at, items: items.slice(0, lim) });
+});
+
 // Vendas de um produto (dias + compradores)
 app.get("/api/product/:assetId/sales", async (req, res) => {
   try {
@@ -1431,8 +1541,10 @@ app.get("/api/product/:assetId/sales", async (req, res) => {
       byDay[k] = byDay[k] || { date: k, vendas: 0, robux: 0 };
       byDay[k].vendas += 1; byDay[k].robux += getRobux(t);
     });
-    const a = list.length ? getAsset(list[0]) : { name: "Item", id };
-    return res.json({ assetId: id, name: a.name, range, vendas: list.length, robux: list.reduce((s, t) => s + getRobux(t), 0), byDay: Object.values(byDay).sort((x, y) => x.date.localeCompare(y.date)), buyers: buyers.slice(0, 100) });
+    // item sem venda ainda (ex.: recém-publicado): nome/preço vêm do catálogo
+    const cat = catalogo.items.find((i) => i.id === id) || null;
+    const a = list.length ? getAsset(list[0]) : { name: cat ? cat.name : "Item", id };
+    return res.json({ assetId: id, name: a.name, price: cat ? cat.price : null, created: cat ? cat.created : null, tipo: cat ? cat.type : null, range, vendas: list.length, robux: list.reduce((s, t) => s + getRobux(t), 0), byDay: Object.values(byDay).sort((x, y) => x.date.localeCompare(y.date)), buyers: buyers.slice(0, 100) });
   } catch {
     return res.status(500).json({ error: "Falha interna." });
   }
@@ -1729,6 +1841,15 @@ app.listen(PORT, () => {
     };
     setTimeout(boot, 2500);
   }
+  // catálogo de itens do grupo: lê no boot e a cada 10 min (item novo entra sozinho)
+  setTimeout(async () => {
+    // com Upstash ligado, a lista sobrevive ao deploy: itens publicados com o site fora do ar são anunciados
+    if (!catalogo.items.length) {
+      try { const s = await store.read("catalog", null); if (s && Array.isArray(s.items)) { catalogo.items = s.items; catalogo.at = s.at || 0; } } catch {}
+    }
+    refreshCatalog().catch(() => {});
+  }, 5000);
+  setInterval(() => refreshCatalog().catch(() => {}), 10 * 60 * 1000);
   // avisos de venda no WhatsApp (CallMeBot)
   if (WA_PHONE.length && WA_APIKEY.length && COOKIE_RAW) {
     L.info(`WhatsApp: ok (${WA_PHONE.length} número(s))`);

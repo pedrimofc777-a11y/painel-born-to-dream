@@ -28,7 +28,8 @@ const COMMANDS = [
   { name: "status", description: "Saúde dos dados do painel" },
   { name: "relatorio", description: "Relatório completo de um dia", options: [{ name: "data", description: "Data no formato AAAA-MM-DD", type: 3, required: false }] },
   { name: "membros", description: "Membros e dono do grupo" },
-  { name: "produto", description: "Detalhe de um item", options: [{ name: "nome", description: "Digite para buscar", type: 3, required: true, autocomplete: true }] },
+  { name: "produto", description: "Detalhe de qualquer item do grupo", options: [{ name: "nome", description: "Digite para buscar (todos os itens publicados)", type: 3, required: true, autocomplete: true }] },
+  { name: "itens", description: "Lista dos itens publicados pelo grupo (mais novos primeiro)", options: [{ name: "busca", description: "Filtrar pelo nome", type: 3, required: false }] },
   { name: "ips", description: "IPs distintos que acessaram o painel" },
   { name: "ajuda", description: "Lista de comandos" },
 ];
@@ -240,6 +241,25 @@ module.exports = function startBot(opts) {
   }
   global.__btdNotifyAccess = notifyAccess;
 
+  /* item novo publicado no grupo (o servidor relê o catálogo a cada 10 min) */
+  async function notifyNewItem(i) {
+    if (!channelId || !client || !client.isReady()) return;
+    const ch = await client.channels.fetch(channelId).catch(() => null);
+    if (!ch || !ch.isTextBased()) return;
+    const e = emb(C.meta, "🆕  ITEM NOVO PUBLICADO")
+      .setURL("https://www.roblox.com/catalog/" + i.id + "/x")
+      .setDescription("**" + i.name + "**")
+      .addFields(
+        { name: "Preço", value: i.price != null ? fmtR(i.price) : "—", inline: true },
+        { name: "Tipo", value: i.type || "—", inline: true },
+        { name: "Publicado", value: i.created ? horaSP(new Date(i.created)) + " (SP)" : "—", inline: true }
+      );
+    const img = await thumb(i.id);
+    if (img) e.setThumbnail(img);
+    await ch.send({ embeds: [e] });
+  }
+  global.__btdNotifyNewItem = notifyNewItem;
+
   async function poll() {
     try {
       if (!channelId || !client || !client.isReady()) return;
@@ -327,10 +347,14 @@ module.exports = function startBot(opts) {
     if (it.isAutocomplete()) {
       try {
         if (it.commandName === "produto") {
-          const q = (it.options.getFocused() || "").toLowerCase();
-          const a = await api("/api/analytics?days=30");
-          const list = (a.ranking || []).filter((r) => (r.name || "").toLowerCase().includes(q)).slice(0, 24);
-          await it.respond(list.map((r) => ({ name: String(r.name).slice(0, 100), value: String(r.assetId || r.name).slice(0, 100) })));
+          /* lista = catálogo INTEIRO do grupo (antes: só o top 10 de vendas de 30 dias,
+             por isso item novo não aparecia). O Discord mostra no máximo 25. */
+          const q = (it.options.getFocused() || "").trim();
+          const c = await api("/api/catalog?limit=25&q=" + encodeURIComponent(q), 2500);
+          await it.respond((c.items || []).slice(0, 25).map((r) => ({
+            name: (r.name + (r.price != null ? " — R$ " + r.price : "")).slice(0, 100),
+            value: String(r.id).slice(0, 100),
+          })));
         } else { await it.respond([]); }
       } catch { try { await it.respond([]); } catch {} }
       return;
@@ -552,7 +576,8 @@ module.exports = function startBot(opts) {
         const e = emb(C.info, "📖  COMANDOS DO BOT", [
           "**🛒 Vendas**",
           "`/hoje` vendas de hoje • `/ultima` última venda • `/vendas 30` período • `/ticket` ticket médio",
-          "`/ranking` top produtos • `/compradores` quem mais comprou • `/produto` detalhe de um item",
+          "`/ranking` top produtos • `/compradores` quem mais comprou",
+          "`/produto` detalhe de qualquer item • `/itens` todos os itens publicados",
           "",
           "**💵 Dinheiro**",
           "`/saldo` disponível e pendente • `/pendentes` próximas liberações • `/previsao` robux a cair",
@@ -565,6 +590,21 @@ module.exports = function startBot(opts) {
           "**🌐 Painel**",
           "`/ips` IPs distintos que entraram • `/membros` membros e dono • `/ajuda` esta lista",
         ].join("\n"));
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "itens") {
+        const busca = (it.options.getString("busca") || "").trim();
+        const c = await api("/api/catalog?q=" + encodeURIComponent(busca));
+        const lista = c.items || [];
+        if (!lista.length) return void await it.editReply({ embeds: [emb(C.info, "📦  Itens", busca ? "Nenhum item com **" + busca + "** no nome." : "Catálogo ainda carregando. Tente em 30 segundos.")] });
+        const linhas = lista.slice(0, 20).map((r) => {
+          const dt = r.created ? brl(diaSP(r.created)) : "—";
+          return "`" + dt + "` [" + r.name.slice(0, 60) + "](https://www.roblox.com/catalog/" + r.id + "/x)" + (r.price != null ? " — " + fmtR(r.price) : "");
+        });
+        const e = emb(C.info, "📦  ITENS DO GRUPO" + (busca ? " — \"" + busca + "\"" : ""),
+          "**" + fmtN(lista.length) + "** item(ns)" + (busca ? " encontrados" : " publicados") + " • mais novos primeiro\n\n" + linhas.join("\n"));
+        if (lista.length > 20) e.addFields({ name: "…", value: "Mostrando 20 de " + fmtN(lista.length) + ". Use `/itens busca:` ou `/produto` para achar um item.", inline: false });
+        if (c.at) e.addFields({ name: "Lista atualizada", value: horaSP(c.at) + " (SP) • atualiza sozinha a cada 10 min", inline: false });
         await it.editReply({ embeds: [e] });
 
       } else if (n === "ips") {
@@ -582,22 +622,32 @@ module.exports = function startBot(opts) {
         await it.editReply({ embeds: [e] });
 
       } else if (n === "produto") {
-        const raw = it.options.getString("nome", true);
-        const a = await api("/api/analytics?days=30");
-        let hit = (a.ranking || []).find((r) => String(r.assetId) === raw);
-        if (!hit) hit = (a.ranking || []).find((r) => (r.name || "").toLowerCase().includes(raw.toLowerCase()));
-        if (!hit || !hit.assetId) return void await it.editReply({ embeds: [emb(C.erro, "🔍  Item não encontrado", "Não achei esse item nas vendas dos últimos 30 dias.")] });
+        const raw = it.options.getString("nome", true).trim();
+        // procura no catálogo inteiro (id vindo do autocomplete, ou nome digitado)
+        const c = await api("/api/catalog");
+        const itens = c.items || [];
+        let hit = itens.find((r) => r.id === raw);
+        if (!hit) hit = itens.find((r) => r.name.toLowerCase() === raw.toLowerCase())
+          || itens.find((r) => r.name.toLowerCase().includes(raw.toLowerCase()));
+        if (!hit && /^\d+$/.test(raw)) hit = { id: raw, name: "Item " + raw, price: null }; // id fora da lista: tenta mesmo assim
+        if (!hit) return void await it.editReply({ embeds: [emb(C.erro, "🔍  Item não encontrado", "Não achei esse item entre os " + fmtN(itens.length) + " itens do grupo.")] });
         let d;
-        try { d = await api("/api/product/" + hit.assetId + "/sales?days=30", 60000); } catch { d = null; }
-        if (!d || d.error) return void await it.editReply({ embeds: [falha()] });
-        const img = await thumb(hit.assetId);
-        const e = emb(C.vendas, "📦  " + (d.name || hit.name))
+        try { d = await api("/api/product/" + hit.id + "/sales?days=30", 60000); } catch { d = null; }
+        if (!d || d.error) d = { vendas: 0, robux: 0, buyers: [], byDay: [], semDados: true }; // item sem venda/sem dados ainda
+        const img = await thumb(hit.id);
+        const e = emb(C.vendas, "📦  " + (hit.name || d.name))
+          .setURL("https://www.roblox.com/catalog/" + hit.id + "/x")
           .addFields(
-            { name: "Vendas", value: fmtN(d.vendas), inline: true },
-            { name: "Total", value: fmtR(d.robux), inline: true },
+            { name: "Preço", value: hit.price != null ? fmtR(hit.price) : "—", inline: true },
+            { name: "Publicado", value: hit.created ? new Date(hit.created).toLocaleDateString("pt-BR", { timeZone: SP }) : "—", inline: true },
+            { name: "Tipo", value: hit.type || "—", inline: true },
+            { name: "Vendas (30d)", value: fmtN(d.vendas), inline: true },
+            { name: "Total (30d)", value: fmtR(d.robux), inline: true },
             { name: "Ticket", value: d.vendas ? fmtR(d.robux / d.vendas) : "—", inline: true },
             { name: "Top comprador", value: (d.buyers || [])[0] ? d.buyers[0].name : "—", inline: true }
           );
+        if (d.semDados) e.addFields({ name: "ℹ️", value: "Vendas indisponíveis agora (Roblox limitando). Tente de novo em 1 min.", inline: false });
+        else if (!d.vendas) e.addFields({ name: "ℹ️", value: "Nenhuma venda nos últimos 30 dias ainda.", inline: false });
         const dias = (d.byDay || []).slice(-7);
         if (dias.length) {
           const max = Math.max(...dias.map((x) => x.robux || 0), 1);
