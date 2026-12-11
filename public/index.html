@@ -6,8 +6,8 @@
 <title>Born to Dream — Dashboard</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#ff7a00">
-<link rel="icon" href="/icon-192.png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="icon" href="/icon-192.png?v=2">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="stylesheet" href="/styles.css">
@@ -126,7 +126,7 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 <div id="modal"><div class="box"><div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3 id="mTitle">Item</h3><button onclick="document.getElementById('modal').style.display='none'" class="fbtn">Fechar</button></div><div id="mBody"></div></div></div>
 
 <aside class="sidebar">
-<div class="brand"><img src="/logo.png" alt="" style="width:38px;height:38px;border-radius:11px;object-fit:cover" onerror="this.outerHTML='<div class=\'logo\'>B</div>'"><div><strong>Born to Dream</strong><span>Dashboard</span></div></div>
+<div class="brand"><img src="/logo.png?v=2" alt="" style="width:38px;height:38px;border-radius:11px;object-fit:cover" onerror="this.outerHTML='<div class=\'logo\'>B</div>'"><div><strong>Born to Dream</strong><span>Dashboard</span></div></div>
 <nav id="nav">
 <button class="nav active" data-tab="dashboard">▦ <span>Dashboard</span></button>
 <button class="nav" data-tab="receita">◔ <span>Receita</span></button>
@@ -141,7 +141,7 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 <main class="main">
 <div class="top-clean">
 <div id="saleBanner" style="display:none;flex-basis:100%;background:linear-gradient(90deg,#3a1c00,#5a2a00);border:1px solid var(--orange);border-radius:10px;padding:10px 14px;font-weight:800">💰 <span id="saleBannerTxt"></span> <button class="fbtn" onclick="document.getElementById('saleBanner').style.display='none'" style="float:right">x</button></div>
-<img src="/logo.png" alt="" class="logo" onerror="this.outerHTML='<div class=\'logo\'>B</div>'">
+<img src="/logo.png?v=2" alt="" class="logo" onerror="this.outerHTML='<div class=\'logo\'>B</div>'">
 <div><h1 id="groupName">Born to Dream</h1><small id="clock">—</small></div>
 <div class="top-right"><strong>Id do grupo: <span id="groupId">—</span></strong></div>
 <div class="top-btns"><button class="iconbtn" id="natalBtn" title="Tema de Natal" aria-label="Ligar/desligar tema de Natal" style="display:none">🎄</button><button class="iconbtn" id="vozBtn" title="Voz &quot;Venda nova&quot;" aria-label="Ligar/desligar a voz de venda nova">🗣️</button><button class="iconbtn" id="sfxBtn" title="Sons de clique" aria-label="Ligar/desligar sons de clique">🖱️</button><button class="iconbtn" id="musicBtn" title="Música" aria-label="Ligar/desligar música">🎵</button><button class="iconbtn" onclick="loadAll(true)" title="Atualizar agora" aria-label="Atualizar agora">↻ Atualizar</button></div>
@@ -891,7 +891,8 @@ function applyNatal(){
   document.body.classList.toggle("natal",on);
   const b=$("natalBtn"); if(b){ b.style.display=(natalSeason()||localStorage.getItem("natal")==="1")?"":"none"; b.style.opacity=on?"1":"0.4"; }
   document.querySelector('meta[name="theme-color"]').setAttribute("content",on?"#0a0f0d":"#ff7a00");
-  document.querySelectorAll(".top-clean .logo, .brand img, .brand .logo").forEach(el=>{
+  // a foto do grupo já tem gorro: o gorrinho desenhado só vai no "B" de reserva (se a foto não carregar)
+  document.querySelectorAll("div.logo").forEach(el=>{
     const w=el.parentElement.classList.contains("logo-wrap")?el.parentElement:null;
     if(on&&!w){ const s=document.createElement("span"); s.className="logo-wrap"; el.replaceWith(s); s.appendChild(el); s.insertAdjacentHTML("beforeend",HAT_SVG); }
     if(!on&&w){ const h=w.querySelector(".xmas-hat"); if(h) h.remove(); }

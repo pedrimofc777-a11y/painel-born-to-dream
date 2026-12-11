@@ -1,5 +1,5 @@
 /* Born to Dream — cache offline: abre o painel sem internet com os últimos dados */
-const V = "btd-v7";
+const V = "btd-v8";
 const CORE = [
   "/",
   "/index.html",
