@@ -473,6 +473,20 @@ if("speechSynthesis" in window){ try{ speechSynthesis.getVoices(); }catch{} }
 if("Notification" in window&&Notification.permission==="default"){ try{Notification.requestPermission();}catch{} }
 }catch{}
 },{once:true}));  // 1x basta: antes pedia permissão a CADA clique
+/* VOZ FEMININA: a lista de vozes do navegador carrega aos poucos; se a venda
+   chegasse antes, ele usava a voz padrão (no Windows, "Daniel" = homem).
+   Agora a lista é guardada assim que fica pronta e vozes masculinas nunca são usadas. */
+let VOZES=[];
+const HOMENS=/Daniel|Antonio|Ant[oô]nio|Donato|Fabio|F[aá]bio|Humberto|Julio|J[uú]lio|Nicolau|Valerio|Val[eé]rio|Duarte|Cristiano|male\b|masculin/i;
+const MULHERES=/Francisca|Maria|Thalita|Luciana|Vit[oó]ria|Leila|Yara|Manuela|Brenda|Elza|Giovanna|Leticia|Let[ií]cia|Raquel|Fernanda|Helena|Camila|Joana|female|feminin|Google portugu[eê]s/i;
+function carregaVozes(){ try{ const v=speechSynthesis.getVoices(); if(v&&v.length) VOZES=v; }catch{} }
+if("speechSynthesis" in window){ carregaVozes(); try{ speechSynthesis.addEventListener("voiceschanged",carregaVozes); }catch{} setTimeout(carregaVozes,1500); }
+function vozFeminina(){
+  if(!VOZES.length) carregaVozes();
+  const br=VOZES.filter(x=>/^pt[-_]BR/i.test(x.lang)), pt=VOZES.filter(x=>/^pt/i.test(x.lang));
+  const ok=(l)=>l.filter(x=>!HOMENS.test(x.name));
+  return ok(br).find(x=>MULHERES.test(x.name))||ok(pt).find(x=>MULHERES.test(x.name))||ok(br)[0]||ok(pt)[0]||null;
+}
 function saleAlert(t){
 try{
 document.body.style.transition="background .3s"; document.body.style.background="#2a1503";
@@ -502,9 +516,8 @@ if(vozOn&&"speechSynthesis" in window){ try{
   speechSynthesis.cancel(); // não enfileira várias vozes se cair mais de uma venda
   // voz feminina brasileira (a "antiga"), velocidade normal
   const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=1; u.pitch=1; u.volume=1;
-  const v=speechSynthesis.getVoices().filter(x=>/^pt[-_]BR/i.test(x.lang));
-  const pref=v.find(x=>/Francisca|Maria|Luciana|Thalita|Vitoria|Google português/i.test(x.name))||v.find(x=>/female|feminin|mulher/i.test(x.name))||v[0];
-  if(pref) u.voice=pref;
+  const pref=vozFeminina();
+  if(pref){ u.voice=pref; u.lang=pref.lang; }
   u.onend=voltaMusica; u.onerror=voltaMusica;              // música volta quando a voz TERMINA
   clearTimeout(window._vozTimer); window._vozTimer=setTimeout(voltaMusica,8000); // reserva, se o navegador não avisar o fim
   setTimeout(()=>speechSynthesis.speak(u),800); // fala depois do apito terminar, não junto
