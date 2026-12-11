@@ -9,6 +9,7 @@ const { expo, delay } = require("./lib/backoff");
 const L = log("server");
 
 const app = express();
+app.disable("x-powered-by"); // não anuncia "Express" pra quem estiver sondando
 app.use(express.json({ limit: "256kb" }));
 const PORT = process.env.PORT || 3000;
 const GROUP_ID = process.env.ROBLOX_GROUP_ID || "190007685";
@@ -131,7 +132,7 @@ app.get("/api/chat-room", (req, res) => {
 });
 const chatRL = new Map();
 app.post("/api/chat-room", (req, res) => {
-  const ip = (req.headers["x-forwarded-for"] || req.socket.remoteAddress || "").toString();
+  const ip = guard.clientIp(req);
   const now = Date.now();
   const t = chatRL.get(ip) || { n: 0, first: now };
   if (now - t.first > 10000) { t.n = 0; t.first = now; }
@@ -306,16 +307,19 @@ app.post("/api/login", (req, res) => {
     return res.status(503).json({ error: "Painel sem senha configurada. Defina PANEL_PASS no .env e reinicie." });
   }
   if (!guard.safeEqual(pass, PANEL_PASS)) {
-    L.warn("login falhou", { ip: req.headers["x-forwarded-for"] || req.socket.remoteAddress });
-    return res.status(401).json({ error: "Senha incorreta." });
+    L.warn("login falhou", { ip: guard.clientIp(req) });
+    // atraso fixo: deixa força bruta ~1 s mais cara por tentativa, sem afetar quem acerta
+    return setTimeout(() => res.status(401).json({ error: "Senha incorreta." }), 1000);
   }
   guard.setSession(res, "painel");
-  L.info("login ok", { ip: req.headers["x-forwarded-for"] || req.socket.remoteAddress });
+  L.info("login ok", { ip: guard.clientIp(req) });
   res.json({ ok: true });
 });
 
-app.post("/api/logout", (_req, res) => {
-  guard.clearSession(res);
+app.post("/api/logout", (req, res) => {
+  guard.clearSession(res, req); // invalida a sessão no servidor, não só apaga o cookie
+  // apaga o cache offline do painel (vendas, saldo...) neste navegador
+  res.setHeader("Clear-Site-Data", '"cache", "storage"');
   res.json({ ok: true });
 });
 
@@ -380,38 +384,78 @@ app.get("/api/config", (_req, res) => {
 });
 
 // ---------- grupo ----------
-app.get("/api/group", async (_req, res) => {
-  let openCloud = null;
-  if (API_KEY) {
+/* Membros ficavam em 0: no Render o Roblox devolve 429 pra chamada pública
+   (IP compartilhado), depois de um deploy não há cópia salva, a rota respondia
+   erro e o painel mostrava `memberCount ?? 0`. Agora tenta, em ordem:
+   memória → pública → pública com o cookie do servidor → Open Cloud (ROBLOX_API_KEY,
+   que antes era buscada e IGNORADA) → soma do cargo base → último valor salvo. */
+const GROUP_URL = `https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}`;
+let groupMem = null; // { at, data }
+function groupFromV1(d) {
+  return {
+    id: String(d.id), displayName: d.name, name: d.name,
+    memberCount: d.memberCount, description: d.description,
+    owner: d.owner, shout: d.shout,
+  };
+}
+async function fetchGroupInfo() {
+  // 1) pública (2 tentativas rápidas)
+  const g = await pubGet(GROUP_URL, 2);
+  if (g.ok && g.data && g.data.memberCount != null) return { ...groupFromV1(g.data), fonte: "publica" };
+  // 2) mesma API com o cookie do servidor (limite por conta, não por IP)
+  const cookie = buildCookieHeader();
+  if (cookie) {
     try {
-      const r = await fetch(
-        `https://apis.roblox.com/cloud/v2/groups/${encodeURIComponent(GROUP_ID)}`,
-        { headers: { "x-api-key": API_KEY, Accept: "application/json" } }
-      );
-      const data = await readJson(r);
-      if (r.ok) openCloud = data;
+      const r = await fetch(GROUP_URL, { headers: { Cookie: cookie, Accept: "application/json" } });
+      const d = await readJson(r);
+      if (r.ok && d.memberCount != null) return { ...groupFromV1(d), fonte: "cookie" };
     } catch {}
   }
-  try {
-    const g = await pubGet(`https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}`);
-    if (!g.ok) {
-      const saved = loadDiskCache().group;
-      if (saved) return res.json({ ...saved.data, stale: true });
-      return res.status(g.status || 500).json({ error: "Grupo não encontrado." });
-    }
-    const data = g.data;
-    const out = {
-      id: String(data.id), displayName: data.name, name: data.name,
-      memberCount: data.memberCount, description: data.description,
-      owner: data.owner, shout: data.shout, savedAt: new Date().toISOString(),
-    };
-    saveDiskCache({ group: { at: Date.now(), data: out } });
-    return res.json(out);
-  } catch (e) {
-    const saved = loadDiskCache().group;
-    if (saved) return res.json({ ...saved.data, stale: true });
-    return res.status(500).json({ error: "Falha ao falar com o Roblox." });
+  // 3) Open Cloud com a ROBLOX_API_KEY
+  if (API_KEY) {
+    try {
+      const r = await fetch(`https://apis.roblox.com/cloud/v2/groups/${encodeURIComponent(GROUP_ID)}`,
+        { headers: { "x-api-key": API_KEY, Accept: "application/json" } });
+      const d = await readJson(r);
+      if (r.ok && d.memberCount != null) {
+        const ownerId = String(d.owner || "").split("/").pop();
+        return {
+          id: String(d.id || GROUP_ID), displayName: d.displayName, name: d.displayName,
+          memberCount: Number(d.memberCount), description: d.description,
+          owner: ownerId ? { userId: Number(ownerId), username: null, displayName: null } : null,
+          shout: null, fonte: "opencloud",
+        };
+      }
+    } catch {}
   }
+  // 4) cargo base (rota de cargos é outra API e costuma passar quando a do grupo é limitada)
+  try {
+    const rr = await pubGet(`${GROUP_URL}/roles`, 1);
+    const roles = (rr.ok && rr.data && rr.data.roles) || [];
+    const base = roles.find((x) => x.isBase) || roles.slice().sort((a, b) => (b.memberCount || 0) - (a.memberCount || 0))[0];
+    if (base && base.memberCount != null) {
+      return { id: String(GROUP_ID), displayName: null, name: null, memberCount: base.memberCount, owner: null, fonte: "cargos" };
+    }
+  } catch {}
+  return null;
+}
+app.get("/api/group", async (_req, res) => {
+  if (groupMem && Date.now() - groupMem.at < 120000) return res.json(groupMem.data);
+  const saved = groupMem ? groupMem.data : (loadDiskCache().group || {}).data || (await store.read("group", null));
+  try {
+    const got = await fetchGroupInfo();
+    if (got) {
+      // fonte parcial (Open Cloud/cargos) não tem tudo: completa com o último salvo
+      const out = { ...(saved || {}), ...Object.fromEntries(Object.entries(got).filter(([, v]) => v != null)), savedAt: new Date().toISOString() };
+      if (got.owner && !got.owner.username && saved && saved.owner) out.owner = saved.owner;
+      groupMem = { at: Date.now(), data: out };
+      saveDiskCache({ group: { at: Date.now(), data: out } });
+      store.write("group", out).catch(() => {});
+      return res.json(out);
+    }
+  } catch (e) { L.warn("grupo falhou", { err: e && e.message }); }
+  if (saved && saved.memberCount != null) return res.json({ ...saved, stale: true });
+  return res.status(503).json({ error: "Roblox indisponível agora. Tente em instantes.", retryAfter: 30000 });
 });
 
 app.get("/api/roles", async (_req, res) => {
@@ -1342,8 +1386,8 @@ app.get("/api/access-log", async (req, res) => {
 
 /* ── log de acesso (avisa no Discord quando alguem entra no painel) ── */
 app.post("/api/access-log", async (req, res) => {
-  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "?").split(",")[0].trim();
-  const ua = String(req.headers["user-agent"] || "?").slice(0, 180);
+  const ip = guard.clientIp(req);
+  const ua =String(req.headers["user-agent"] || "?").slice(0, 180);
   const page = String((req.body || {}).page || "/").slice(0, 60);
   const when = new Date().toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
   res.json({ ok: true });

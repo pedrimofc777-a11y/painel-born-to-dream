@@ -513,6 +513,7 @@ module.exports = function startBot(opts) {
 
       } else if (n === "membros") {
         const g = await api("/api/group");
+        if (!g || g.error || g.memberCount == null) return void await it.editReply({ embeds: [falha()] }); // não mostra "0 membros"
         const e = emb(C.info, "👥  GRUPO", `**${g.displayName || "—"}**`)
           .addFields(
             { name: "Membros", value: fmtN(g.memberCount), inline: true },

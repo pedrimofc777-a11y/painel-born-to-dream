@@ -316,6 +316,8 @@ window.mbToggleGoalForm=()=>{
 };
 window.mbLogout=async()=>{
   try{ await fetch("/api/logout",{method:"POST"}); }catch{}
+  // apaga os dados salvos offline (vendas, saldo) deste aparelho
+  try{ if(window.caches){ for(const k of await caches.keys()) await caches.delete(k); } }catch{}
   location.replace("/login.html");
 };
 const fmt=n=>Number(n||0).toLocaleString("pt-BR");
@@ -490,15 +492,18 @@ if(single){ const s=$("rec-range"); if(s) s.textContent=(DATA.range||"hoje")+" �
 
 async function loadGroup(){
 try{
-const d=await (await api("/api/group")).json();
+const r=await api("/api/group");
+const d=await r.json().catch(()=>({}));
+// erro do servidor (Roblox limitando) NÃO vira "0 membros": mantém o que tinha e tenta de novo
+if(!r.ok||d.error||d.memberCount==null){ if($("members").textContent==="0"||$("members").textContent==="") $("members").textContent="—"; if(!window.__grpExtras){ window.__grpExtras=1; loadRoles(); loadBalance(); } setTimeout(loadGroup,30000); return; }
 $("groupName").textContent=d.displayName||d.name||"Born to Dream";
 $("groupId").textContent=d.id||"—";
-$("members").textContent=fmt(d.memberCount??0);
-$("memCount").textContent=fmt(d.memberCount??0)+" membros no total";
+$("members").textContent=fmt(d.memberCount);
+$("memCount").textContent=fmt(d.memberCount)+" membros no total";
 const kMem=$("k-mem-s"); if(kMem) kMem.textContent="total do grupo";
 const o=d.owner;
-$("ownerBox").innerHTML=o?`<p class="msg">Dono: <a href="https://www.roblox.com/users/${o.userId}/profile" target="_blank" style="color:#ffa04d">${o.displayName} (@${o.username})</a> <span style="color:#777">ID ${o.userId}</span></p>`:`<p class="msg err">Dono não retornado.</p>`;
-loadRoles(); loadBalance();
+$("ownerBox").innerHTML=o?`<p class="msg">Dono: <a href="https://www.roblox.com/users/${o.userId}/profile" target="_blank" style="color:#ffa04d">${o.username?`${o.displayName||o.username} (@${o.username})`:"ver perfil"}</a> <span style="color:#777">ID ${o.userId}</span></p>`:`<p class="msg err">Dono não retornado.</p>`;
+if(!window.__grpExtras){ window.__grpExtras=1; loadRoles(); loadBalance(); }
 }catch{ $("members").textContent="—"; }
 }
 async function loadBalance(force){

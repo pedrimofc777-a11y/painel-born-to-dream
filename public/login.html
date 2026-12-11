@@ -55,7 +55,8 @@ document.getElementById('lgForm').addEventListener('submit', async function (e) 
     if (r.ok && j.ok) {
       var m = location.search.match(/[?&]next=([^&]+)/);
       var to = m ? decodeURIComponent(m[1]) : '/';
-      location.replace(to && to.charAt(0) === '/' ? to : '/');
+      // só caminho interno: "//site.com" ou "/\site.com" levariam pra fora (redirecionamento aberto)
+      location.replace(/^\/(?![\/\\])/.test(to || '') ? to : '/');
       return;
     }
     attempts++;
