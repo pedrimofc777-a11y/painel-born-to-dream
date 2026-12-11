@@ -699,7 +699,7 @@ const when=a.savedAt?new Date(a.savedAt).toLocaleString("pt-BR",{timeZone:"Ameri
 const upd=new Date().toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit",second:"2-digit"});
 $("status").textContent=(window._open?"🔓 sem chave • ":"")+(a.stale?`⚠ offline — salvos de ${when} • `:a.partial?`⚠ parcial${a.txError?` (erro ${a.txError})`:""} • `:`✓ `)+`${fmt(a.sales??0)} vendas • ${a.range||a.days+" dias"}${a.historiaCompleta===false?" • ⏳ completando histórico":""}${isNew?" • Nova venda!":""} • atual. ${upd}`;
 $("k-per-label").textContent=`Período (${a.days} dia${a.days>1?"s":""})`;
-$("k-hoje").textContent=fmt(a.todayCount??0);
+$("k-hoje").textContent=fmt(a.todayCount??0)+(a.hojeIncompleto?"+":""); // "+" = ainda lendo o começo do dia
 $("k-hoje-s").textContent=`${fmt(a.revenueToday)} hoje`;
 $("k-per").textContent=fmt(a.revenuePeriod);
 $("k-per-s").textContent=`${fmt(a.sales)} vendas`;

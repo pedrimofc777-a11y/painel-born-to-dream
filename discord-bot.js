@@ -138,7 +138,7 @@ async function thumb(assetId) {
 }
 
 const natalAgora = () => { const md = diaSP(Date.now()).slice(5); return md >= "12-01" || md <= "01-06"; };
-function saleEmbed(t, todayCount, img, titulo, todayRobux) {
+function saleEmbed(t, todayCount, img, titulo, todayRobux, incompleto) {
   const natal = natalAgora();
   const cor = natal ? 0x1f9d55 : C.vendas;
   const ts = Math.floor(new Date(t.created).getTime() / 1000);
@@ -160,8 +160,9 @@ function saleEmbed(t, todayCount, img, titulo, todayRobux) {
   );
   if (todayCount != null) {
     e.addFields(
-      { name: "📊 Vendas hoje", value: "**" + fmtN(todayCount) + "**", inline: true },
-      { name: "💰 Total hoje", value: todayRobux != null ? "**" + fmtR(todayRobux) + "**" : "—", inline: true },
+      // "+" = o painel ainda está lendo o começo do dia (o número é um mínimo)
+      { name: "📊 Vendas hoje", value: "**" + fmtN(todayCount) + (incompleto ? "+" : "") + "**", inline: true },
+      { name: "💰 Total hoje", value: todayRobux != null ? "**" + fmtR(todayRobux) + (incompleto ? "+" : "") + "**" : "—", inline: true },
       { name: "🎯 Ticket médio", value: todayRobux != null && todayCount ? fmtR(todayRobux / todayCount) : "—", inline: true }
     );
   }
@@ -420,7 +421,7 @@ module.exports = function startBot(opts) {
       delete st.last;
       save(st);
       for (const t of fresh) {
-        await ch.send({ content: "@everyone", embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), null, a.revenueToday)] });
+        await ch.send({ content: "@everyone", embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), null, a.revenueToday, a.hojeIncompleto)] });
       }
       if (fresh.length) say(fresh.length + " venda(s) avisada(s)");
     } catch (e) { say("poll: " + e.message); }
@@ -519,7 +520,7 @@ module.exports = function startBot(opts) {
         const hh = (a.byHour || []).slice(0, 24);
         await it.editReply(comGrafico(e, {
           title: "Vendas de hoje", subtitle: brl(diaSP(Date.now())) + " • por hora (SP)",
-          big: fmtR(a.revenueToday), bigLabel: fmtN(a.todayCount) + " vendas hoje",
+          big: fmtR(a.revenueToday), bigLabel: fmtN(a.todayCount) + (a.hojeIncompleto ? "+ vendas hoje (ainda lendo o começo do dia)" : " vendas hoje"),
           stats: [["Ticket médio", a.ticketMedio ? fmtR(a.ticketMedio) : "—", "total ÷ nº de vendas"], ["Última venda", t ? horaSP(new Date(t.created)) : "—", "horário (Brasília)"]],
           chart: { type: "bars", labels: hh.map((h) => h.label), values: hh.map((h) => h.robux) }, tag: "hoje",
         }));
@@ -528,7 +529,7 @@ module.exports = function startBot(opts) {
         const a = await api("/api/analytics?days=1");
         const t = (a.transactions || [])[0];
         if (!t) return void await it.editReply({ embeds: [emb(C.vendas, "💸  Sem vendas", "Ainda não há nenhuma venda registrada.")] });
-        await it.editReply({ embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), "🧾  ÚLTIMA VENDA", a.revenueToday)] });
+        await it.editReply({ embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), "🧾  ÚLTIMA VENDA", a.revenueToday, a.hojeIncompleto)] });
 
       } else if (n === "vendas") {
         const d = Math.min(Math.max(it.options.getInteger("dias") || 7, 1), 90);
@@ -698,7 +699,7 @@ module.exports = function startBot(opts) {
         const e = emb(C.info, "🩺  SAÚDE DOS DADOS", `**Estado:** ${estado}`);
         e.addFields(
           { name: "Última leitura", value: salvo ? `${horaSP(salvo)} (SP) • há ${min} min` : "—", inline: true },
-          { name: "Vendas hoje", value: `${fmtN(a.todayCount)} • ${fmtR(a.revenueToday)}`, inline: true },
+          { name: "Vendas hoje", value: `${fmtN(a.todayCount)}${a.hojeIncompleto ? "+" : ""} • ${fmtR(a.revenueToday)}${a.hojeIncompleto ? "+" : ""}`, inline: true },
           { name: "Histórico", value: a.historiaCompleta === false ? `⏳ completando (${a.profundidade ?? 0} dias)` : `${a.profundidade ?? 0} dias sem cap`, inline: true },
           { name: "Pendente", value: p ? fmtR(p.pendingRobux ?? p.totalPending) : "—", inline: true },
           { name: "Disponível", value: b && b.disponivel != null ? fmtN(b.disponivel) : "—", inline: true },

@@ -1189,6 +1189,10 @@ async function refreshAnalytics(akey, dayKeys, label) {
     const todaySp = spDateKey(new Date());
     const inPeriod = txs.filter((t) => set.has(spDateKey(t.created)));
     const todayTxs = txs.filter((t) => spDateKey(t.created) === todaySp);
+    /* dia incompleto: se a venda MAIS ANTIGA que temos ainda é de hoje, o começo
+       do dia não foi lido (ex.: Render acordou e o Roblox limitou na 1ª página
+       = exatamente 100 vendas). Aí o "vendas hoje" é só um mínimo, não o total. */
+    const hojeIncompleto = !!(txs.length && spDateKey(txs[txs.length - 1].created) >= todaySp);
     const sales = inPeriod.length;
     const totalRobux = inPeriod.reduce((a, t) => a + getRobux(t), 0);
     const revenueToday = todayTxs.reduce((a, t) => a + getRobux(t), 0);
@@ -1242,7 +1246,7 @@ async function refreshAnalytics(akey, dayKeys, label) {
 
     const out = {
       available: true, days: dayKeys.length, range: label, today: todaySp,
-      revenueToday, todayCount: todayTxs.length, revenuePeriod: totalRobux, official,
+      revenueToday, todayCount: todayTxs.length, hojeIncompleto, revenuePeriod: totalRobux, official,
       sales, salesTotalRobux: totalRobux, ticketMedio, savedAt: new Date().toISOString(),
       byDay, byHour, byHourPeriodo, transactions, salesList, ranking,
       todayList: todayTxs.slice(0, 500).map(mapTx),
