@@ -48,13 +48,16 @@ async function waPoll() {
     const r = await economyFetch(url);
     const d = await readJson(r);
     if (!r.ok || !Array.isArray(d.data) || !d.data.length) return;
-    const lastSeen = await store.read("lastSaleId", null);
+    /* o Roblox devolve id 0 em todas as vendas de grupo: comparar por t.id travava
+       o aviso pra sempre. Usa txKey (o `created`). Valor antigo ("0") conta como 1ª leitura. */
+    let lastSeen = await store.read("lastSaleId", null);
+    if (lastSeen && !String(lastSeen).includes("T")) lastSeen = null;
     const newOnes = [];
     for (const t of d.data.slice(0, 5)) {
-      if (lastSeen && String(t.id) === String(lastSeen)) break;
+      if (lastSeen && txKey(t) === String(lastSeen)) break;
       newOnes.unshift(t);
     }
-    await store.write("lastSaleId", String(d.data[0].id));
+    await store.write("lastSaleId", txKey(d.data[0]));
     if (!lastSeen) return;
     for (const t of newOnes.slice(-3)) {
       const a = getAsset(t);
@@ -341,7 +344,9 @@ function csvCell(v) {
 }
 app.get("/api/export/csv", async (req, res) => {
   const days = Math.max(1, Math.min(365, parseInt(req.query.days, 10) || 30));
-  const q = req.query.start && req.query.end ? `start=${req.query.start}&end=${req.query.end}` : `days=${days}`;
+  const q = req.query.start && req.query.end
+    ? `start=${encodeURIComponent(String(req.query.start))}&end=${encodeURIComponent(String(req.query.end))}`
+    : `days=${days}`;
   try {
     const r = await fetch("http://127.0.0.1:" + PORT + "/api/analytics?" + q, { headers: { cookie: req.headers.cookie || "", authorization: req.headers.authorization || "" } });
     const a = await r.json();
@@ -1457,7 +1462,9 @@ app.post("/api/chat", async (req, res) => {
   const q = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const has = (...words) => words.some((w) => q.includes(w.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")));
   try {
-    const got = await fetchSalesPages(10);
+    /* usa o arquivo de vendas em cache: antes cada mensagem do chat fazia 10
+       chamadas novas ao Roblox e derrubava a fila com 429. */
+    const got = await salesCached();
     const txs = got.txs || [];
     const cutoff = spDateKey(new Date(Date.now() - 30 * 86400000));
     const m30 = txs.filter((t) => spDateKey(t.created) >= cutoff);
@@ -1505,7 +1512,7 @@ app.post("/api/chat", async (req, res) => {
     if (has("ultim") && has("venda")) {
       const t = (ga.transactions || [])[0];
       if (!t) return res.json({ reply: "Ainda não encontrei vendas recentes." });
-      const dt = new Date(t.created).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      const dt = new Date(t.created).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
       return res.json({ reply: `A última venda foi "${t.assetName}" para ${t.buyerName || "?"} às ${dt}, no valor de ${t.robux}.` });
     }
     if (has("saldo", "disponível", "disponivel", "quanto tem", "caixa")) {

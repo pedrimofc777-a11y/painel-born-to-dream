@@ -203,12 +203,17 @@ module.exports = function startBot(opts) {
       if (client && client.isReady && client.isReady()) return; // já logou; watchdog vira no-op
       const espera = Math.min(15000 + tentativas * 5000, 60000); // backoff suave
       say("ainda nao conectou em 20s - nova tentativa em " + Math.round(espera / 1000) + "s");
-      entrar();
+      // derruba o client travado agora e espera o backoff (antes tentava na hora, sem esperar)
+      try { client.destroy(); } catch {}
+      client = null;
+      setTimeout(entrar, espera);
     }, 20000);
     if (watchdog.unref) watchdog.unref();
+    const este = client;
     client.login(token).then(
       () => say("token aceito, aguardando READY..."),
       (e) => {
+        if (client !== este) return; // client já foi trocado pelo watchdog: não agenda 2ª tentativa
         if (watchdog) { clearTimeout(watchdog); watchdog = null; }
         say("LOGIN FALHOU: " + e.message + " - nova em 30s");
         setTimeout(entrar, 30000);
