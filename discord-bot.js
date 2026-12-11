@@ -75,7 +75,8 @@ const COMMANDS = [
   { name: "logs", description: "Últimas ações no grupo: saques, cargos, pedidos, itens…", options: [{ name: "tipo", description: "Filtrar por tipo", type: 3, required: false, choices: [
     { name: "💰 Dinheiro (saques/gastos)", value: "dinheiro" }, { name: "🎖️ Cargos", value: "cargos" }, { name: "👥 Membros", value: "membros" },
     { name: "📦 Itens", value: "itens" }, { name: "🏠 Grupo", value: "grupo" }, { name: "📝 Outros", value: "outros" }] }] },
-  { name: "ips", description: "IPs distintos que acessaram o painel" },
+  // só quem pode "Gerenciar servidor" vê (32 = ManageGuild); a resposta só a pessoa vê
+  { name: "ips", description: "IPs distintos que acessaram o painel (só admins)", default_member_permissions: "32" },
   { name: "ajuda", description: "Lista de comandos" },
 ];
 
@@ -496,10 +497,16 @@ module.exports = function startBot(opts) {
       return;
     }
     if (!it.isChatInputCommand()) return;
-    try {
-      await it.deferReply();
-    } catch (de) { say("deferReply falhou: " + de.message); return; }
     const n = it.commandName;
+    const SENSIVEL = n === "ips"; // IPs de quem acessou o painel
+    try {
+      // dados sensíveis: resposta que SÓ quem pediu vê (64 = mensagem efêmera)
+      await it.deferReply(SENSIVEL ? { flags: 64 } : undefined);
+    } catch (de) { say("deferReply falhou: " + de.message); return; }
+    // dupla checagem: mesmo que alguém libere o comando no Discord, exige "Gerenciar servidor"
+    if (SENSIVEL && !(it.memberPermissions && it.memberPermissions.has(32n))) {
+      return void await it.editReply({ content: "🔒 Só administradores do servidor podem usar esse comando." }).catch(() => {});
+    }
     try {
       if (n === "hoje") {
         const a = await api("/api/analytics?days=1");

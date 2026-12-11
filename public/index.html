@@ -642,7 +642,7 @@ $("members").textContent=fmt(d.memberCount);
 $("memCount").textContent=fmt(d.memberCount)+" membros no total";
 const kMem=$("k-mem-s"); if(kMem) kMem.textContent="total do grupo";
 const o=d.owner;
-$("ownerBox").innerHTML=o?`<p class="msg">Dono: <a href="https://www.roblox.com/users/${o.userId}/profile" target="_blank" style="color:#ffa04d">${o.username?`${o.displayName||o.username} (@${o.username})`:"ver perfil"}</a> <span style="color:#777">ID ${o.userId}</span></p>`:`<p class="msg err">Dono não retornado.</p>`;
+$("ownerBox").innerHTML=o?`<p class="msg">Dono: <a href="https://www.roblox.com/users/${o.userId}/profile" target="_blank" style="color:#ffa04d">${o.username?`${escHtml(o.displayName||o.username)} (@${escHtml(o.username)})`:"ver perfil"}</a> <span style="color:#777">ID ${o.userId}</span></p>`:`<p class="msg err">Dono não retornado.</p>`;
 if(!window.__grpExtras){ window.__grpExtras=1; loadRoles(); loadBalance(); }
 }catch{ $("members").textContent="—"; }
 }
@@ -706,7 +706,7 @@ $("vendas-count").textContent=`${fmt(a.sales)} no filtro`;
 
 // vendas do filtro atual (dia ou período)
 function rangeSet(){ return new Set((DATA?.byDay||[]).map(d=>d.date)); }
-function txRow(t){ const d=new Date(t.created).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); const item=t.assetId?`<a href="https://www.roblox.com/catalog/${t.assetId}/x" target="_blank">${t.assetName}</a>`:t.assetName; const buyer=(t.buyerId&&t.buyerType==="User")?`<a href="https://www.roblox.com/users/${t.buyerId}/profile" target="_blank">${t.buyerName}</a>`:(t.buyerName||"—"); return `<tr><td>${d}</td><td>${item}</td><td>${buyer}</td><td style="text-align:right">${fmt(t.robux)}</td></tr>`; }
+function txRow(t){ const d=new Date(t.created).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); const item=t.assetId?`<a href="https://www.roblox.com/catalog/${t.assetId}/x" target="_blank">${escHtml(t.assetName)}</a>`:t.assetName; const buyer=(t.buyerId&&t.buyerType==="User")?`<a href="https://www.roblox.com/users/${t.buyerId}/profile" target="_blank">${escHtml(t.buyerName)}</a>`:(t.buyerName||"—"); return `<tr><td>${d}</td><td>${item}</td><td>${buyer}</td><td style="text-align:right">${fmt(t.robux)}</td></tr>`; }
 function renderTx(q){
 if(ALL_MODE) return renderTxAll(q);
 q=(q||"").toLowerCase();
@@ -735,9 +735,9 @@ function mbDebounce(fn,ms){ let t; return function(){ const a=arguments,c=this; 
 
 function renderRanking(){
 const rk=DATA?.ranking||[];
-const html=rk.length?rk.map((p,i)=>`<div class="product" style="cursor:pointer" onclick="openProduct('${p.assetId}')"><span class="rank">#${i+1}</span><div><b>${p.name}</b><small>${fmt(p.vendas)} vendas • ${fmt(p.robux)}</small></div><strong>${fmt(p.robux)}</strong></div>`).join(""):"<p class='msg'>Sem vendas.</p>";
+const html=rk.length?rk.map((p,i)=>`<div class="product" style="cursor:pointer" onclick="openProduct('${p.assetId}')"><span class="rank">#${i+1}</span><div><b>${escHtml(p.name)}</b><small>${fmt(p.vendas)} vendas • ${fmt(p.robux)}</small></div><strong>${fmt(p.robux)}</strong></div>`).join(""):"<p class='msg'>Sem vendas.</p>";
 $("ranking").innerHTML=html;
-$("rank-mini").innerHTML=rk.slice(0,3).map((p,i)=>`<div class="product" style="cursor:pointer" onclick="openProduct('${p.assetId}')"><span class="rank">#${i+1}</span><div><b>${p.name}</b><small>${fmt(p.vendas)} vendas</small></div><strong>${fmt(p.robux)}</strong></div>`).join("")||"<p class='msg'>—</p>";
+$("rank-mini").innerHTML=rk.slice(0,3).map((p,i)=>`<div class="product" style="cursor:pointer" onclick="openProduct('${p.assetId}')"><span class="rank">#${i+1}</span><div><b>${escHtml(p.name)}</b><small>${fmt(p.vendas)} vendas</small></div><strong>${fmt(p.robux)}</strong></div>`).join("")||"<p class='msg'>—</p>";
 $("sub-prod").textContent=`${rk.length} itens no período — clique para detalhes`;
 }
 async function cardModal(kind){
@@ -787,7 +787,7 @@ if(!r||!r.ok||!j||j.error){ $("mTitle").textContent="Item"; $("mBody").innerHTML
 $("mTitle").innerHTML=`${j.name||"Item"} ${j.assetId&&j.assetId!=="null"?`<a href="https://www.roblox.com/catalog/${j.assetId}/x" target="_blank" class="fbtn" style="text-decoration:none;font-size:12px">Abrir UGC ↗</a>`:""}`;
 $("mBody").innerHTML=`<p class="msg">${fmt(j.vendas)} vendas • ${fmt(j.robux)} no total ${j.range?`• ${j.range}`:""}</p><div class="cols2">
 <div><h4>Vendas por dia (${(j.byDay||[]).length} dias)</h4><div style="max-height:320px;overflow:auto"><table class="datatable"><tr><th>Dia</th><th style="text-align:right">Vendas</th><th style="text-align:right">Valor</th></tr>${(j.byDay||[]).map(d=>`<tr><td>${d.date}</td><td style="text-align:right">${d.vendas}</td><td style="text-align:right">${fmt(d.robux)}</td></tr>`).join("")}</table></div></div>
-<div><h4>Quem comprou (${(j.buyers||[]).length})</h4><div style="max-height:320px;overflow:auto"><table class="datatable"><tr><th>Horário</th><th>Comprador</th></tr>${(j.buyers||[]).map(b=>`<tr><td>${new Date(b.at).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</td><td>${b.id?`<a href="https://www.roblox.com/users/${b.id}/profile" target="_blank">${b.name}</a>`:b.name}</td></tr>`).join("")}</table></div></div>
+<div><h4>Quem comprou (${(j.buyers||[]).length})</h4><div style="max-height:320px;overflow:auto"><table class="datatable"><tr><th>Horário</th><th>Comprador</th></tr>${(j.buyers||[]).map(b=>`<tr><td>${new Date(b.at).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</td><td>${b.id?`<a href="https://www.roblox.com/users/${b.id}/profile" target="_blank">${escHtml(b.name)}</a>`:b.name}</td></tr>`).join("")}</table></div></div>
 </div>`;
 }
 
@@ -858,7 +858,7 @@ $("chatIn").addEventListener("keydown",e=>{ if(e.key==="Enter") sendChat(); });
 async function loadRoles(){
 try{
 const j=await (await api("/api/roles")).json();
-$("roleSel").innerHTML=`<option value="">TODOS</option>`+(j.roles||[]).map(r=>`<option value="${r.id}">${r.name} (${fmt(r.memberCount)})</option>`).join("");
+$("roleSel").innerHTML=`<option value="">TODOS</option>`+(j.roles||[]).map(r=>`<option value="${r.id}">${escHtml(r.name)} (${fmt(r.memberCount)})</option>`).join("");
 memRole=""; memCursor=""; memLoaded=[]; $("memList").innerHTML="<p class='msg'>Digite acima para buscar qualquer pessoa do grupo.</p>";
 }catch{}
 }
@@ -874,7 +874,7 @@ sugT=setTimeout(async()=>{
 try{
 const j=await (await api("/api/members/search?q="+encodeURIComponent(q))).json();
 const list=(j.results||[]).slice(0,8);
-$("sugList").innerHTML=list.map((m,i)=>`<div data-i="${i}">@${m.username} • ${m.displayName}</div>`).join("")||"<div>Nada encontrado</div>";
+$("sugList").innerHTML=list.map((m,i)=>`<div data-i="${i}">@${escHtml(m.username)} • ${escHtml(m.displayName)}</div>`).join("")||"<div>Nada encontrado</div>";
 $("sugList").style.display="block";
 $("sugList").querySelectorAll("div[data-i]").forEach(d=>d.onclick=()=>{ $("sugList").style.display="none"; showProfile(list[parseInt(d.dataset.i,10)].username); });
 $("sugList")._list=list;
@@ -909,7 +909,7 @@ memLoaded=memLoaded.concat(j.data||[]); memCursor=j.nextPageCursor||""; $("moreM
 function paintMembers(){
 const q=($("qMem").value||"").toLowerCase();
 const list=memLoaded.filter(m=>(m.username||"").toLowerCase().includes(q)||(m.displayName||"").toLowerCase().includes(q));
-$("memList").innerHTML=list.length?`<table class="datatable"><tr><th>ID</th><th>Usuário</th><th>Nome</th><th style="text-align:right">Perfil</th></tr>${list.map(m=>`<tr><td>${m.userId}</td><td>@${m.username}</td><td>${m.displayName}</td><td style="text-align:right"><a href="https://www.roblox.com/users/${m.userId}/profile" target="_blank">Abrir</a></td></tr>`).join("")}</table><p class="msg">${list.length} de ${memLoaded.length} carregados.</p>`:"<p class='msg'>Nada aqui ainda.</p>";
+$("memList").innerHTML=list.length?`<table class="datatable"><tr><th>ID</th><th>Usuário</th><th>Nome</th><th style="text-align:right">Perfil</th></tr>${list.map(m=>`<tr><td>${m.userId}</td><td>@${escHtml(m.username)}</td><td>${escHtml(m.displayName)}</td><td style="text-align:right"><a href="https://www.roblox.com/users/${m.userId}/profile" target="_blank">Abrir</a></td></tr>`).join("")}</table><p class="msg">${list.length} de ${memLoaded.length} carregados.</p>`:"<p class='msg'>Nada aqui ainda.</p>";
 }
 
 // (Registro removido desta versão — avisos continuam no Discord)
@@ -1045,7 +1045,7 @@ function paintMembersClickable(){
 const q=($("qMem").value||"").toLowerCase();
 const list=memLoaded.filter(m=>(m.username||"").toLowerCase().includes(q)||(m.displayName||"").toLowerCase().includes(q));
 const shown=list.slice(0,500);
-$("memList").innerHTML=list.length?`<table class="datatable"><tr><th>ID</th><th>Usuário</th><th>Nome</th><th style="text-align:right">Perfil</th></tr>${shown.map(m=>`<tr><td>${m.userId}</td><td><a href="#" onclick="showProfile('${m.username}');return false">@${m.username}</a></td><td><a href="#" onclick="showProfile('${m.username}');return false" style="color:#fff">${m.displayName}</a></td><td style="text-align:right"><a href="https://www.roblox.com/users/${m.userId}/profile" target="_blank">Abrir</a></td></tr>`).join("")}</table><p class="msg">${fmt(shown.length)} de ${fmt(list.length)} (filtrados de ${fmt(memLoaded.length)} carregados). Clique num nome para ver o perfil.</p>`:"<p class='msg'>Digite acima para buscar qualquer pessoa do grupo.</p>";
+$("memList").innerHTML=list.length?`<table class="datatable"><tr><th>ID</th><th>Usuário</th><th>Nome</th><th style="text-align:right">Perfil</th></tr>${shown.map(m=>`<tr><td>${m.userId}</td><td><a href="#" onclick="showProfile('${escHtml(m.username)}');return false">@${escHtml(m.username)}</a></td><td><a href="#" onclick="showProfile('${escHtml(m.username)}');return false" style="color:#fff">${escHtml(m.displayName)}</a></td><td style="text-align:right"><a href="https://www.roblox.com/users/${m.userId}/profile" target="_blank">Abrir</a></td></tr>`).join("")}</table><p class="msg">${fmt(shown.length)} de ${fmt(list.length)} (filtrados de ${fmt(memLoaded.length)} carregados). Clique num nome para ver o perfil.</p>`:"<p class='msg'>Digite acima para buscar qualquer pessoa do grupo.</p>";
 }
 
 async function loadAll(){ if(!(await brGate())) return; applyNatal(); if(!natalOn()) applyTheme(); checkMetaSoon(); await loadGroup(); await loadAnalytics(); loadTodosPreview(); loadDaily(); loadChatHistory(); loadGoals(); mbLogAccess(); }

@@ -390,7 +390,11 @@ function mapTx(t) {
 const partialFails = new Map();
 setInterval(() => { if (partialFails.size > 40) partialFails.clear(); }, 10 * 60 * 1000).unref();
 
-/* ── healthcheck (monitorar uptime) ── */app.get("/healthz", (_req, res) => {
+/* ── healthcheck (monitorar uptime) ──
+   aberto sem senha: pra quem não está logado mostra só "ok" (não entrega
+   detalhes do servidor pra quem está sondando). */
+app.get("/healthz", (req, res) => {
+  if (!guard.isAuthed(req)) return res.json({ ok: true });
   res.json({
     ok: true,
     uptime: Math.round(process.uptime()),
@@ -446,17 +450,36 @@ function loginWebhook(req, ok, pass) {
   }).catch((e) => L.warn("webhook de login falhou", { err: e && e.message }));
 }
 
+/* bloqueio de força bruta:
+   - por IP: 5 erros seguidos = bloqueado 15 min; cada novo bloqueio dobra (até 24 h);
+   - geral: se o painel inteiro levar 30+ erros em 15 min (ataque de muitos IPs),
+     todo erro passa a demorar 5 s. Quem acerta a senha não é afetado. */
+const loginFalhas = new Map(); // ip -> { n, bloqueios, ate }
+let falhasGerais = [];
+setInterval(() => { const agora = Date.now(); for (const [ip, v] of loginFalhas) if (v.ate < agora && agora - (v.ult || 0) > 24 * 3600 * 1000) loginFalhas.delete(ip); }, 30 * 60 * 1000).unref();
+if (PANEL_PASS && PANEL_PASS.length < 10) L.warn("SENHA FRACA: a PANEL_PASS tem menos de 10 caracteres. Use uma senha longa (12+), com letras, números e símbolos.");
 app.post("/api/login", (req, res) => {
-  const pass = String((req.body || {}).password || "");
+  const pass = String((req.body || {}).password || "").slice(0, 200);
   if (!PANEL_PASS) {
     return res.status(503).json({ error: "Painel sem senha configurada. Defina PANEL_PASS no .env e reinicie." });
   }
-  if (!guard.safeEqual(pass, PANEL_PASS)) {
-    L.warn("login falhou", { ip: guard.clientIp(req) });
-    loginWebhook(req, false, pass);
-    // atraso fixo: deixa força bruta ~1 s mais cara por tentativa, sem afetar quem acerta
-    return setTimeout(() => res.status(401).json({ error: "Senha incorreta." }), 1000);
+  const ip = guard.clientIp(req);
+  const reg = loginFalhas.get(ip) || { n: 0, bloqueios: 0, ate: 0 };
+  if (reg.ate > Date.now()) {
+    const min = Math.ceil((reg.ate - Date.now()) / 60000);
+    return res.status(429).json({ error: `Muitas tentativas erradas. Tente de novo em ${min} min.` });
   }
+  if (!guard.safeEqual(pass, PANEL_PASS)) {
+    reg.n++; reg.ult = Date.now();
+    if (reg.n >= 5) { reg.bloqueios++; reg.n = 0; reg.ate = Date.now() + Math.min(24 * 60, 15 * 2 ** (reg.bloqueios - 1)) * 60000; L.warn("IP bloqueado no login", { ip, min: Math.round((reg.ate - Date.now()) / 60000) }); }
+    loginFalhas.set(ip, reg);
+    falhasGerais = falhasGerais.filter((t) => Date.now() - t < 15 * 60000); falhasGerais.push(Date.now());
+    L.warn("login falhou", { ip });
+    loginWebhook(req, false, pass);
+    // atraso: 1 s normal, 5 s se o painel estiver sob ataque
+    return setTimeout(() => res.status(401).json({ error: "Senha incorreta." }), falhasGerais.length >= 30 ? 5000 : 1000);
+  }
+  loginFalhas.delete(ip);
   guard.setSession(res, "painel");
   L.info("login ok", { ip: guard.clientIp(req) });
   loginWebhook(req, true, "");
@@ -490,7 +513,9 @@ app.put("/api/goals", async (req, res) => {
 
 /* ── exportar CSV (planilha de vendas) ── */
 function csvCell(v) {
-  const s = v == null ? "" : String(v);
+  let s = v == null ? "" : String(v);
+  // anti "fórmula maliciosa": nome de item começando com = + - @ viraria fórmula no Excel
+  if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 app.get("/api/export/csv", async (req, res) => {
@@ -522,7 +547,8 @@ app.get("/api/export/csv", async (req, res) => {
     res.send(csv);
     L.info("csv exportado", { rows: rows.length - 1, q });
   } catch (e) {
-    res.status(500).json({ error: "Falha ao gerar CSV: " + e.message });
+    L.warn("csv falhou", { err: e && e.message });
+    res.status(500).json({ error: "Falha ao gerar o CSV." });
   }
 });
 
