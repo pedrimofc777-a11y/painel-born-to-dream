@@ -48,6 +48,48 @@ footer{padding:22px 2px 4px;color:#5e626d;font-size:9px}footer span{color:#777}
 .tip.meta{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
 .tip.meta button{flex:none}
 
+/* ═══════════ TEMA NATALINO (body.natal) — liga sozinho de 1/12 a 6/1 ═══════════ */
+body.natal{--orange:#e23b3b;--orange2:#f5c451;--line:#2a3530;--panel:#141a18;--panel2:#18201d;
+  --xmas-red:#e23b3b;--xmas-green:#1f9d55;--xmas-gold:#f5c451;
+  background:radial-gradient(1200px 600px at 70% -10%,#13261c 0%,transparent 60%),
+             radial-gradient(900px 500px at 0% 110%,#2a0f12 0%,transparent 60%),#0a0f0d}
+body.natal .sidebar{background:linear-gradient(180deg,#0f1714,#0c100f)}
+body.natal .nav.active,body.natal .nav:hover{background:#1b2420}
+body.natal .nav.active{box-shadow:inset 3px 0 var(--xmas-gold)}
+body.natal .status-dot{background:var(--xmas-green);box-shadow:0 0 12px var(--xmas-green)}
+body.natal .card{background:linear-gradient(180deg,#161d1a,#121715);position:relative;overflow:hidden}
+body.natal .card:hover{border-color:#3d5a47;box-shadow:0 4px 18px rgba(31,157,85,.18),inset 0 1px 0 rgba(245,196,81,.25);background:linear-gradient(180deg,#18221d,#121715)}
+body.natal .card::after{content:"";position:absolute;top:0;left:0;right:0;height:3px;
+  background:repeating-linear-gradient(135deg,var(--xmas-red) 0 10px,#fff 10px 20px);opacity:.75}
+body.natal .card em{color:var(--xmas-gold)}
+body.natal .panel{border-color:#24302b}
+body.natal .top-clean{background:linear-gradient(120deg,#13201a,#1a0f11);border-color:#2f3d35;position:relative;padding-top:20px}
+/* pisca-pisca no topo */
+body.natal .top-clean::before{content:"";position:absolute;left:14px;right:14px;top:4px;height:10px;pointer-events:none;
+  background:
+    radial-gradient(circle,var(--xmas-red) 3px,transparent 4px) 0 0/48px 10px,
+    radial-gradient(circle,var(--xmas-gold) 3px,transparent 4px) 16px 0/48px 10px,
+    radial-gradient(circle,var(--xmas-green) 3px,transparent 4px) 32px 0/48px 10px;
+  animation:xmasTwinkle 1.6s steps(2) infinite;filter:drop-shadow(0 0 4px rgba(255,220,120,.6))}
+@keyframes xmasTwinkle{50%{opacity:.45}}
+body.natal .banner{background:linear-gradient(120deg,#0f2a1b,#2a0c10 60%,#132016);border-color:#2f3d35}
+body.natal .banner .ov h2{color:#fff;text-shadow:0 2px 14px #000,0 0 18px rgba(245,196,81,.35)}
+body.natal .pill{color:var(--xmas-gold)}
+body.natal .period button.active,body.natal .chart-tools button.active,body.natal .fbtn.active{background:var(--xmas-red);border-color:var(--xmas-red);color:#fff}
+body.natal .goalbox .bar i{background:repeating-linear-gradient(135deg,var(--xmas-red) 0 8px,#fff 8px 16px)}
+body.natal .rank{color:var(--xmas-gold)}
+body.natal .datatable a,body.natal .profile a{color:var(--xmas-gold)!important}
+body.natal #saleBanner{background:linear-gradient(90deg,#3a0d10,#0f3320)!important;border-color:var(--xmas-gold)!important}
+body.natal .iconbtn:hover{border-color:#3d5a47}
+body.natal .logo,body.natal .brand-mark{background:linear-gradient(135deg,#e23b3b,#7a0f16)!important;color:#fff}
+body.natal footer::after{content:" • 🎄 Boas festas!";color:var(--xmas-gold)}
+/* gorro no logo */
+.xmas-hat{position:absolute;width:30px;height:24px;top:-12px;left:-8px;transform:rotate(-22deg);pointer-events:none;z-index:2}
+.logo-wrap{position:relative;display:inline-flex;flex:none}
+/* neve */
+#snow{position:fixed;inset:0;pointer-events:none;z-index:4}
+@media (prefers-reduced-motion:reduce){#snow{display:none}body.natal .top-clean::before{animation:none}}
+
 /* sidebar: no mobile vira bottom bar com rótulo */
 @media(max-width:720px){
   .sidebar{width:100%;inset:auto 0 0 0;height:auto;flex-direction:row;align-items:center;gap:4px;

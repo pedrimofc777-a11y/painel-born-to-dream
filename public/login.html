@@ -21,6 +21,9 @@
 .lg-box button:disabled{opacity:.6;cursor:wait}
 .lg-err{min-height:16px;color:#ff9b9b;font-size:11px;margin:2px 0 8px}
 .lg-hint{margin-top:16px;color:#5e626d;font-size:10px;line-height:1.5}
+body.natal .lg-wrap{background:radial-gradient(circle at 50% 18%,#13261c,#2a0c10 55%,#060607 85%)}
+body.natal .lg-box{border-color:#2f3d35;box-shadow:0 0 40px rgba(31,157,85,.12)}
+body.natal .lg-box button{background:#e23b3b;color:#fff}
 .lg-toggle{background:none;border:0;color:var(--orange2);font-size:11px;cursor:pointer;margin-top:6px;padding:4px}
 </style>
 </head>
@@ -36,12 +39,19 @@
       <button id="lgBtn" type="submit">Entrar</button>
     </form>
     <div class="lg-hint">
-      Sessão válida por 30 dias neste navegador.<br>
+      A senha é pedida de novo depois de 2 horas sem usar o painel.<br>
       A senha é definida em <b>PANEL_PASS</b> no arquivo <b>.env</b> do servidor.
     </div>
   </div>
 </div>
 <script>
+// tema de Natal também na tela de entrada (1/12 a 6/1, respeita o 🎄 desligado no painel)
+(function(){ try{
+  var md=new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}).slice(5), p=localStorage.getItem('natal');
+  if(p==='1'||(p!=='0'&&(md>='12-01'||md<='01-06'))){ document.body.classList.add('natal');
+    document.getElementById('lgTitle').textContent='🎄 Painel protegido';
+    document.getElementById('lgSub').textContent='Boas festas! Digite a senha do painel para continuar.'; }
+}catch(e){} })();
 var attempts = 0;
 document.getElementById('lgForm').addEventListener('submit', async function (e) {
   e.preventDefault();

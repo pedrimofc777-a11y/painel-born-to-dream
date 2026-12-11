@@ -8,6 +8,9 @@ const store = require("./lib/store");
 const { expo, delay } = require("./lib/backoff");
 const L = log("server");
 
+/* rede de segurança: um erro esquecido numa rota async NÃO pode derrubar o
+   painel + bot inteiros (o Node encerra o processo por padrão). Registra e segue. */
+process.on("unhandledRejection", (e) => { try { L.error("erro não tratado (servidor seguiu no ar)", { err: e && (e.message || String(e)) }); } catch {} });
 const app = express();
 app.disable("x-powered-by"); // não anuncia "Express" pra quem estiver sondando
 app.use(express.json({ limit: "256kb" }));
@@ -42,6 +45,91 @@ async function sendWhats(text) {
   }
   return ok ? { ok: true } : { ok: false, error: err };
 }
+/* ── textos do WhatsApp (formatação do próprio WhatsApp: *negrito* _itálico_) ── */
+const WA_LINHA = "━━━━━━━━━━━━━━━";
+const fmtBR = (n) => Number(n || 0).toLocaleString("pt-BR");
+const corta = (s, n) => { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
+function emNatal() { const md = spDateKey(new Date()).slice(5); return md >= "12-01" || md <= "01-06"; }
+/** vendas de HOJE (SP): arquivo + as que acabaram de chegar, sem contar 2x */
+function vendasHoje(extra) {
+  const hoje = spDateKey(new Date());
+  const vistas = new Set(); let n = 0, robux = 0;
+  for (const t of [...(extra || []), ...arquivo.txs]) {
+    if (spDateKey(t.created) !== hoje || vistas.has(t.created)) continue;
+    vistas.add(t.created); n++; robux += getRobux(t);
+  }
+  return { n, robux };
+}
+function waVendaTexto(t, recentes) {
+  const a = getAsset(t), ag = t.agent || {};
+  const quando = new Date(t.created).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const h = vendasHoje(recentes);
+  return [
+    (emNatal() ? "🎄💰" : "💰") + " *VENDA NOVA — Born to Dream*",
+    WA_LINHA,
+    `🛍️ *Item:* ${corta(a.name, 60)}`,
+    `👤 *Comprador:* ${ag.name || "?"}`,
+    `💎 *Valor:* R$ ${fmtBR(getRobux(t))}`,
+    `🕒 *Horário:* ${quando} (SP)`,
+    WA_LINHA,
+    `📊 *Hoje:* ${fmtBR(h.n)} venda(s) • R$ ${fmtBR(h.robux)}`,
+    a.id ? `🔗 roblox.com/catalog/${a.id}` : "",
+  ].filter(Boolean).join("\n");
+}
+function waRelatorioTexto(d) {
+  const br = (k) => `${k.slice(8, 10)}/${k.slice(5, 7)}`;
+  const dv = d.sales - d.prevSales, dr = d.robux - d.prevRobux;
+  const pct = d.prevRobux ? Math.round((dr / d.prevRobux) * 100) : null;
+  const seta = dr > 0 ? "📈" : dr < 0 ? "📉" : "➖";
+  const sinal = (v) => (v >= 0 ? "+" : "") + fmtBR(v);
+  const top = (d.top || []).slice(0, 3).map((x, i) => `${["🥇", "🥈", "🥉"][i]} ${corta(x.name, 40)} — ${x.vendas}x (R$ ${fmtBR(x.robux)})`);
+  return [
+    `📊 *RELATÓRIO DIÁRIO — ${br(d.date)}*`,
+    "_Born to Dream_",
+    WA_LINHA,
+    `🛒 *Vendas:* ${fmtBR(d.sales)}`,
+    `💰 *Total:* R$ ${fmtBR(d.robux)}`,
+    `🎯 *Ticket médio:* R$ ${fmtBR(d.ticket)}`,
+    `👥 *Compradores:* ${fmtBR(d.compradores)}  •  📦 *Itens:* ${fmtBR(d.distintos)}`,
+    `🕐 *Melhor horário:* ${d.melhorHora >= 0 ? String(d.melhorHora).padStart(2, "0") + "h" : "—"}`,
+    "",
+    `📅 *Dia anterior (${br(d.prevDate)}):* ${fmtBR(d.prevSales)} vendas • R$ ${fmtBR(d.prevRobux)}`,
+    `${seta} ${sinal(dv)} vendas | R$ ${sinal(dr)}${pct != null ? ` (${pct >= 0 ? "+" : ""}${pct}%)` : ""}`,
+    ...(top.length ? ["", "🏆 *Top do dia*", ...top] : []),
+    WA_LINHA,
+    d.parcial ? "⚠️ _Leitura parcial (Roblox limitando)_" : null,
+    emNatal() ? "🎄 _Boas festas!_" : null,
+  ].filter((l) => l !== null).join("\n");
+}
+/* relatório do dia no WhatsApp às 00h00 (SP) — mesmo cálculo do Discord */
+let waRepTimer = null;
+async function waMandarRelatorio(dateKey) {
+  const jaFoi = await store.read("waRepDia", null);
+  if (jaFoi === dateKey) return;
+  for (let i = 0; i < 3; i++) {
+    try {
+      const d = await buildDailyReport(dateKey);
+      if (d && !d.error) {
+        const s = await sendWhats(waRelatorioTexto(d));
+        L.info("whats relatório", { dia: dateKey, ok: s.ok, err: s.error });
+        if (s.ok) await store.write("waRepDia", dateKey);
+        return;
+      }
+    } catch (e) { L.warn("whats relatório falhou", { err: e && e.message }); }
+    await delay(60000);
+  }
+}
+function waAgendarRelatorio() {
+  clearTimeout(waRepTimer);
+  const spMs = Date.now() - 3 * 3600 * 1000; // relógio de SP (UTC-3, sem horário de verão)
+  const d = new Date(spMs);
+  const prox = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+  waRepTimer = setTimeout(() => {
+    waMandarRelatorio(spDateKey(Date.now() - 86400000)).catch(() => {});
+    waAgendarRelatorio();
+  }, Math.max(3000, prox - spMs + 30000)); // 00h00m30
+}
+
 async function waPoll() {
   if (!WA_PHONE.length || !WA_APIKEY.length || !COOKIE_RAW) return;
   try {
@@ -62,9 +150,7 @@ async function waPoll() {
     if (!lastSeen) return;
     for (const t of newOnes.slice(-3)) {
       const a = getAsset(t);
-      const agent = t.agent || {};
-      const when = new Date(t.created).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
-      const s = await sendWhats(`VENDA NOVA\n${a.name} para ${agent.name || "?"} (${getRobux(t)})\n${when}`);
+      const s = await sendWhats(waVendaTexto(t, d.data));
       L.info("whats venda", { item: a.name, ok: s.ok, err: s.error });
       await new Promise((rr) => setTimeout(rr, 5000));
     }
@@ -96,7 +182,8 @@ app.use("/api/login", guard.rateLimiter({ windowMs: 300000, max: 12, key: "login
 app.use("/api/analytics", guard.rateLimiter({ windowMs: 60000, max: 30, key: "analytics" }));
 app.use("/api/chat", guard.rateLimiter({ windowMs: 60000, max: 12, key: "chat" }));
 app.use("/api/chat-room", guard.rateLimiter({ windowMs: 60000, max: 20, key: "chatroom" }));
-app.use("/api/members", guard.rateLimiter({ windowMs: 60000, max: 60, key: "members" }));
+// 120/min: a lista "TODOS" carrega ~100 páginas (10 mil membros) a ~1 página/s
+app.use("/api/members", guard.rateLimiter({ windowMs: 60000, max: 120, key: "members" }));
 app.use("/api/members/search", guard.rateLimiter({ windowMs: 60000, max: 30, key: "search" }));
 app.use("/api/user/lookup", guard.rateLimiter({ windowMs: 60000, max: 40, key: "lookup" }));
 app.use("/api/product", guard.rateLimiter({ windowMs: 60000, max: 40, key: "product" }));
@@ -1110,7 +1197,8 @@ async function refreshAnalytics(akey, dayKeys, label) {
       rankMap[key].days[dk] = (rankMap[key].days[dk] || 0) + getRobux(t);
       if (rankMap[key].buyers.length < 10 && t.agent?.name) rankMap[key].buyers.push({ name: t.agent.name, id: t.agent.id || null, at: t.created });
     });
-    const ranking = Object.values(rankMap).sort((a, b) => b.robux - a.robux).slice(0, 10);
+    // ranking COMPLETO do período (antes só o top 10: a aba Produtos escondia o resto)
+    const ranking = Object.values(rankMap).sort((a, b) => b.robux - a.robux);
 
     // produtos vistos: só registra em silêncio (o aviso de item novo sai pela venda real, no vigia)
     try {
@@ -1207,16 +1295,14 @@ app.get("/api/latest", async (_req, res) => {
    Diferente do /api/analytics, AQUI a busca é nova e é esperada: as 25 páginas
    são lidas depois da virada, então as vendas das 23:59 entram no dia certo.
    Pode levar 1-3 min (fila do Roblox) — o bot espera com timeout maior. */
-app.get("/api/daily-report", async (req, res) => {
-  if (!COOKIE_RAW) return res.status(503).json({ error: "Conexão com o Roblox indisponível no servidor." });
-  const dateKey = req.query.date || spDateKey(new Date());
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return res.status(400).json({ error: "Data inválida." });
+/** monta o relatório de um dia — usado pelo Discord (/api/daily-report) e pelo WhatsApp das 00h */
+async function buildDailyReport(dateKey) {
   const y = new Date(dateKey + "T12:00:00"); y.setDate(y.getDate() - 1);
   const prevKey = spDateKey(y);
-  try {
-    const got = await salesFresh();
-    const txs = got.txs || [];
-    if (got.error && !txs.length) return res.status(503).json({ error: "Dados indisponíveis.", status: got.error.status });
+  const got = await salesFresh();
+  const txs = got.txs || [];
+  if (got.error && !txs.length) return { error: true, status: got.error.status };
+  {
     const doDia = txs.filter((t) => spDateKey(t.created) === dateKey);
     const doAnterior = txs.filter((t) => spDateKey(t.created) === prevKey);
     const soma = (l) => l.reduce((s, t) => s + getRobux(t), 0);
@@ -1231,14 +1317,24 @@ app.get("/api/daily-report", async (req, res) => {
     });
     const top = Object.values(rk).sort((a, b) => b.robux - a.robux).slice(0, 5);
     const compradores = new Set(doDia.map((t) => t.agent && t.agent.name).filter(Boolean)).size;
-    return res.json({
+    return {
       date: dateKey, prevDate: prevKey,
       sales: doDia.length, robux: soma(doDia),
       ticket: doDia.length ? Math.round((soma(doDia) / doDia.length) * 100) / 100 : 0,
       prevSales: doAnterior.length, prevRobux: soma(doAnterior),
       melhorHora: melhor, horas, top, distintos: Object.keys(rk).length, compradores,
       parcial: !!got.partial, savedAt: new Date().toISOString(),
-    });
+    };
+  }
+}
+app.get("/api/daily-report", async (req, res) => {
+  if (!COOKIE_RAW) return res.status(503).json({ error: "Conexão com o Roblox indisponível no servidor." });
+  const dateKey = req.query.date || spDateKey(new Date());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return res.status(400).json({ error: "Data inválida." });
+  try {
+    const d = await buildDailyReport(dateKey);
+    if (d.error) return res.status(503).json({ error: "Dados indisponíveis.", status: d.status });
+    return res.json(d);
   } catch (e) {
     L.warn("daily-report falhou", { err: e && e.message });
     return res.status(500).json({ error: "Falha interna." });
@@ -1514,6 +1610,37 @@ app.get("/api/catalog", async (req, res) => {
   res.json({ total: catalogo.items.length, at: catalogo.at, items: items.slice(0, lim) });
 });
 
+// Histórico de um comprador (nome ou ID) em todo o arquivo de vendas (até 90 dias)
+app.get("/api/buyer", async (req, res) => {
+  const q = String(req.query.q || "").trim().replace(/^@/, "").toLowerCase();
+  if (!q) return res.status(400).json({ error: "Informe o nome ou ID." });
+  try {
+    const got = await salesCached();
+    if (got.error) return res.status(503).json({ error: "Dados indisponíveis." });
+    const list = got.txs.filter((t) => {
+      const a = t.agent || {};
+      return String(a.id || "") === q || String(a.name || "").toLowerCase() === q;
+    });
+    const itens = {};
+    for (const t of list) {
+      const a = getAsset(t); const k = String(a.id);
+      itens[k] = itens[k] || { assetId: a.id, name: a.name, vendas: 0, robux: 0 };
+      itens[k].vendas++; itens[k].robux += getRobux(t);
+    }
+    const first = list[0] && list[0].agent;
+    res.json({
+      q, buyerName: first ? first.name : null, buyerId: first ? first.id : null,
+      compras: list.length, robux: list.reduce((s, t) => s + getRobux(t), 0),
+      ultima: list[0] ? list[0].created : null, primeira: list.length ? list[list.length - 1].created : null,
+      itens: Object.values(itens).sort((a, b) => b.robux - a.robux),
+      dias: Math.floor(arquivoDias()),
+    });
+  } catch (e) {
+    if (e && e.code === "NO_COOKIE") return res.status(503).json({ error: e.message });
+    res.status(500).json({ error: "Falha interna." });
+  }
+});
+
 // Vendas de um produto (dias + compradores)
 app.get("/api/product/:assetId/sales", async (req, res) => {
   try {
@@ -1577,9 +1704,16 @@ async function buildDaily(dateKey) {
   };
 }
 app.get("/api/daily-summary", async (req, res) => {
-  const d = await buildDaily(req.query.date || spDateKey(new Date()));
-  if (d.error) return res.status(503).json({ error: "Dados indisponíveis." });
-  res.json(d);
+  // sem try/catch, uma falha do Roblox aqui virava "unhandled rejection" e DERRUBAVA o servidor
+  try {
+    const d = await buildDaily(req.query.date || spDateKey(new Date()));
+    if (d.error) return res.status(503).json({ error: "Dados indisponíveis." });
+    res.json(d);
+  } catch (e) {
+    if (e && e.code === "NO_COOKIE") return res.status(503).json({ error: e.message });
+    L.warn("daily-summary falhou", { err: e && e.message });
+    res.status(500).json({ error: "Falha interna." });
+  }
 });
 // IA real (opcional): se OPENAI_API_KEY estiver no .env, responde com contexto vivo do grupo
 async function askAI(history, message, ctx) {
@@ -1855,6 +1989,10 @@ app.listen(PORT, () => {
     L.info(`WhatsApp: ok (${WA_PHONE.length} número(s))`);
     setTimeout(waPoll, 60000);
     setInterval(waPoll, 60 * 1000); // 1 minuto: pega a venda rapido sem martelar
+    waAgendarRelatorio();
+    // reiniciou entre 00h e 01h e o de ontem não saiu? manda agora
+    const hSP = Number(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false })) % 24;
+    if (hSP < 1) setTimeout(() => waMandarRelatorio(spDateKey(Date.now() - 86400000)).catch(() => {}), 90000);
   } else {
     console.log("WhatsApp: desligado (WA_PHONE/WA_APIKEY)");
   }

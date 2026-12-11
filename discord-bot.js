@@ -30,6 +30,14 @@ const COMMANDS = [
   { name: "membros", description: "Membros e dono do grupo" },
   { name: "produto", description: "Detalhe de qualquer item do grupo", options: [{ name: "nome", description: "Digite para buscar (todos os itens publicados)", type: 3, required: true, autocomplete: true }] },
   { name: "itens", description: "Lista dos itens publicados pelo grupo (mais novos primeiro)", options: [{ name: "busca", description: "Filtrar pelo nome", type: 3, required: false }] },
+  { name: "semana", description: "Esta semana x semana passada" },
+  { name: "comparar", description: "Últimos N dias x os N dias anteriores", options: [{ name: "dias", description: "Dias (1-45)", type: 4, required: false, min_value: 1, max_value: 45 }] },
+  { name: "cliente", description: "Histórico de compras de um comprador", options: [{ name: "usuario", description: "Nome do usuário no Roblox ou ID", type: 3, required: true }] },
+  { name: "semvenda", description: "Itens publicados sem nenhuma venda em 30 dias" },
+  { name: "recorde", description: "Melhor dia e melhor horário dos últimos 90 dias" },
+  { name: "projecao", description: "Previsão de fechamento do mês" },
+  { name: "perfil", description: "Perfil de um usuário do Roblox", options: [{ name: "usuario", description: "Nome ou ID", type: 3, required: true }] },
+  { name: "natal", description: "Contagem para o Natal e vendas de dezembro 🎄" },
   { name: "ips", description: "IPs distintos que acessaram o painel" },
   { name: "ajuda", description: "Lista de comandos" },
 ];
@@ -72,8 +80,8 @@ async function thumb(assetId) {
   } catch { return null; }
 }
 
-function saleEmbed(t, todayCount, img) {
-  const e = emb(C.vendas, "💰  VENDA NOVA").setTimestamp(new Date(t.created));
+function saleEmbed(t, todayCount, img, titulo) {
+  const e = emb(C.vendas, titulo || "💰  VENDA NOVA").setTimestamp(new Date(t.created));
   e.addFields(
     { name: "Item", value: t.assetId ? "[" + (t.assetName || "?") + "](https://www.roblox.com/catalog/" + t.assetId + "/x)" : (t.assetName || "?"), inline: true },
     { name: "Comprador", value: t.buyerId ? "[" + (t.buyerName || "?") + "](https://www.roblox.com/users/" + t.buyerId + "/profile)" : (t.buyerName || "?"), inline: true },
@@ -104,7 +112,7 @@ function relatorioEmbed(d) {
   const dv = (d.sales || 0) - (d.prevSales || 0);
   const dr = (d.robux || 0) - (d.prevRobux || 0);
   e.addFields(
-    { name: "Dia anterior (" + brl(d.prevDate) + ")", value: `${fmtN(d.prevSales)} vendas • ${fmtR(d.prevRobux)}\n${seta(dv)} ${dv >= 0 ? "+" : ""}${fmtN(dv)} vendas\n${seta(dr)} ${dr >= 0 ? "+" : ""}${fmtN(dr)} R$`, inline: true },
+    { name: "Dia anterior (" + brl(d.prevDate) + ")", value: `${fmtN(d.prevSales)} vendas • ${fmtR(d.prevRobux)}\n${seta(dv)} ${dv >= 0 ? "+" : ""}${fmtN(dv)} vendas\n${seta(dr)} R$ ${dr >= 0 ? "+" : ""}${fmtN(dr)}`, inline: true },
     { name: "🕐 Melhor horário", value: d.melhorHora >= 0 ? String(d.melhorHora).padStart(2, "0") + "h" : "—", inline: true }
   );
   if (d.top && d.top.length) {
@@ -379,7 +387,7 @@ module.exports = function startBot(opts) {
         const a = await api("/api/analytics?days=1");
         const t = (a.transactions || [])[0];
         if (!t) return void await it.editReply({ embeds: [emb(C.vendas, "💸  Sem vendas", "Ainda não há nenhuma venda registrada.")] });
-        await it.editReply({ embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId))] });
+        await it.editReply({ embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), "🧾  ÚLTIMA VENDA")] });
 
       } else if (n === "vendas") {
         const d = Math.min(Math.max(it.options.getInteger("dias") || 7, 1), 90);
@@ -515,7 +523,7 @@ module.exports = function startBot(opts) {
         const salvo = a.savedAt ? new Date(a.savedAt) : null;
         const min = salvo ? Math.max(0, Math.round((Date.now() - salvo) / 60000)) : null;
         const estado = a.txError ? `⚠️ erro ${a.txError}` : a.partial ? "⚠️ parcial — Roblox limitando" : a.stale ? "🟡 cache antigo, atualizando" : "✅ fresco";
-        const e = emb(C.info, "🩺  SAÚDÉ DOS DADOS", `**Estado:** ${estado}`);
+        const e = emb(C.info, "🩺  SAÚDE DOS DADOS", `**Estado:** ${estado}`);
         e.addFields(
           { name: "Última leitura", value: salvo ? `${horaSP(salvo)} (SP) • há ${min} min` : "—", inline: true },
           { name: "Vendas hoje", value: `${fmtN(a.todayCount)} • ${fmtR(a.revenueToday)}`, inline: true },
@@ -585,11 +593,129 @@ module.exports = function startBot(opts) {
           "",
           "**📊 Análise**",
           "`/evolucao` vendas dia a dia • `/horario` melhores horários • `/relatorio` relatório de um dia",
+          "`/semana` esta x passada • `/comparar` N dias x anteriores • `/recorde` recordes de 90 dias",
+          "`/projecao` fechamento do mês • `/semvenda` itens parados • `/cliente` histórico de um comprador",
           "`/status` saúde dos dados • `/resumo` resumo geral do grupo",
+          "",
+          "**🎄 Extras**",
+          "`/perfil` perfil de um usuário do Roblox • `/natal` contagem pro Natal e vendas de dezembro",
           "",
           "**🌐 Painel**",
           "`/ips` IPs distintos que entraram • `/membros` membros e dono • `/ajuda` esta lista",
         ].join("\n"));
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "semana" || n === "comparar") {
+        const N = n === "semana" ? 7 : Math.min(Math.max(it.options.getInteger("dias") || 7, 1), 45);
+        const a = await api("/api/analytics?days=" + (N * 2));
+        const dias = a.byDay || [];
+        if (a.partial || dias.length < N * 2) return void await it.editReply({ embeds: [sincronizando()] });
+        const antes = dias.slice(0, N), agora = dias.slice(N);
+        const s1 = antes.reduce((s, x) => s + (x.robux || 0), 0), s2 = agora.reduce((s, x) => s + (x.robux || 0), 0);
+        const dif = s2 - s1, pct = s1 ? Math.round((dif / s1) * 100) : null;
+        const titulo = n === "semana" ? "📆  ESTA SEMANA x SEMANA PASSADA" : `⚖️  ÚLTIMOS ${N} DIAS x ${N} ANTERIORES`;
+        const e = emb(dif >= 0 ? C.acesso : C.erro, titulo,
+          `${seta(dif)} **${dif >= 0 ? "+" : ""}${fmtR(dif)}**${pct != null ? ` (${pct >= 0 ? "+" : ""}${pct}%)` : ""}`)
+          .addFields(
+            { name: `Agora (${brl(agora[0].date)}–${brl(agora[agora.length - 1].date)})`, value: fmtR(s2) + " • média " + fmtR(s2 / N) + "/dia", inline: false },
+            { name: `Antes (${brl(antes[0].date)}–${brl(antes[antes.length - 1].date)})`, value: fmtR(s1) + " • média " + fmtR(s1 / N) + "/dia", inline: false }
+          );
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "cliente") {
+        const u = it.options.getString("usuario", true).trim();
+        const d = await api("/api/buyer?q=" + encodeURIComponent(u), 60000);
+        if (!d || d.error) return void await it.editReply({ embeds: [falha()] });
+        if (!d.compras) return void await it.editReply({ embeds: [emb(C.info, "🛍️  " + u, `Nenhuma compra de **${u}** no histórico lido (${Math.max(1, d.dias || 0)} dia(s), até 90).`)] });
+        const nome = d.buyerId ? `[${d.buyerName}](https://www.roblox.com/users/${d.buyerId}/profile)` : d.buyerName;
+        const e = emb(C.vendas, "🛍️  CLIENTE — " + d.buyerName, nome)
+          .addFields(
+            { name: "Compras", value: fmtN(d.compras), inline: true },
+            { name: "Total gasto", value: fmtR(d.robux), inline: true },
+            { name: "Ticket", value: fmtR(d.robux / d.compras), inline: true },
+            { name: "Primeira", value: d.primeira ? brl(diaSP(d.primeira)) : "—", inline: true },
+            { name: "Última", value: d.ultima ? brl(diaSP(d.ultima)) + " " + horaSP(new Date(d.ultima)) : "—", inline: true },
+            { name: "Itens comprados", value: d.itens.slice(0, 10).map((x) => `• ${x.name} — ${x.vendas}x (${fmtR(x.robux)})`).join("\n").slice(0, 1000) || "—", inline: false }
+          );
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "semvenda") {
+        const [c, a] = [await api("/api/catalog"), await api("/api/analytics?days=30")];
+        if (a.partial || a.sales == null) return void await it.editReply({ embeds: [sincronizando()] });
+        const vendidos = new Set((a.ranking || []).map((r) => String(r.assetId)));
+        const parados = (c.items || []).filter((i) => !vendidos.has(String(i.id)));
+        if (!parados.length) return void await it.editReply({ embeds: [emb(C.acesso, "✅  Todos vendendo", "Todos os " + fmtN((c.items || []).length) + " itens venderam nos últimos 30 dias.")] });
+        const e = emb(C.alerta, "😴  ITENS SEM VENDA — 30 DIAS",
+          `**${fmtN(parados.length)}** de ${fmtN((c.items || []).length)} itens sem nenhuma venda.\n\n` +
+          parados.slice(0, 20).map((i) => `• [${i.name.slice(0, 60)}](https://www.roblox.com/catalog/${i.id}/x)${i.price != null ? " — " + fmtR(i.price) : ""}`).join("\n"));
+        if (parados.length > 20) e.addFields({ name: "…", value: "e mais " + fmtN(parados.length - 20) + " itens.", inline: false });
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "recorde") {
+        const a = await api("/api/analytics?days=90", 60000);
+        const dias = a.byDay || [];
+        if (a.partial || !dias.length) return void await it.editReply({ embeds: [sincronizando()] });
+        const top = dias.slice().sort((x, y) => y.robux - x.robux)[0];
+        const h = (a.byHourPeriodo || []).slice().sort((x, y) => y.robux - x.robux)[0];
+        const item = (a.ranking || [])[0];
+        const e = emb(C.meta, "🏆  RECORDES — " + a.days + " DIAS")
+          .addFields(
+            { name: "Melhor dia", value: top && top.robux ? `${brl(top.date)} (${top.weekday}) — ${fmtR(top.robux)}` : "—", inline: false },
+            { name: "Melhor horário", value: h && h.robux ? `${h.label} — ${fmtN(h.n)} vendas • ${fmtR(h.robux)}` : "—", inline: false },
+            { name: "Item campeão", value: item ? `${item.name} — ${fmtN(item.vendas)}x • ${fmtR(item.robux)}` : "—", inline: false }
+          );
+        if (a.historiaCompleta === false) e.addFields({ name: "⏳", value: `Histórico ainda completando (${a.profundidade ?? 0} dias lidos).`, inline: false });
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "projecao") {
+        const hoje = diaSP(Date.now());
+        const ini = hoje.slice(0, 8) + "01";
+        const a = await api(`/api/analytics?start=${ini}&end=${hoje}`, 60000);
+        if (a.partial || a.salesTotalRobux == null) return void await it.editReply({ embeds: [sincronizando()] });
+        const [yy, mm, dd] = hoje.split("-").map(Number);
+        const noMes = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
+        const media = a.salesTotalRobux / dd;
+        const e = emb(C.meta, "🔮  PROJEÇÃO DO MÊS")
+          .setDescription(`No ritmo atual o mês fecha em **${fmtR(media * noMes)}**.`)
+          .addFields(
+            { name: "Até agora", value: `${fmtR(a.salesTotalRobux)} em ${dd} dia(s)`, inline: true },
+            { name: "Média por dia", value: fmtR(media), inline: true },
+            { name: "Faltam", value: `${noMes - dd} dia(s)`, inline: true }
+          );
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "perfil") {
+        const u = it.options.getString("usuario", true).trim();
+        const p = await api("/api/user/lookup?q=" + encodeURIComponent(u));
+        if (!p || p.error) return void await it.editReply({ embeds: [emb(C.erro, "🔍  Não encontrado", "Não achei **" + u + "** no Roblox.")] });
+        const e = emb(C.info, "👤  " + p.displayName + " (@" + p.username + ")")
+          .setURL(p.profile)
+          .addFields(
+            { name: "ID", value: String(p.id), inline: true },
+            { name: "Conta criada", value: p.created ? new Date(p.created).toLocaleDateString("pt-BR", { timeZone: SP }) : "—", inline: true },
+            { name: "Amigos • Seguidores", value: `${fmtN(p.friends)} • ${fmtN(p.followers)}`, inline: true }
+          );
+        if (p.bio) e.setDescription(p.bio.slice(0, 300));
+        if (p.banned) e.addFields({ name: "⚠️", value: "Conta banida", inline: true });
+        if (p.avatar) e.setThumbnail(p.avatar);
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "natal") {
+        const hoje = diaSP(Date.now());
+        const ano = Number(hoje.slice(0, 4));
+        const alvo = hoje > `${ano}-12-25` ? `${ano + 1}-12-25` : `${ano}-12-25`;
+        const faltam = Math.round((Date.parse(alvo + "T00:00:00Z") - Date.parse(hoje + "T00:00:00Z")) / 86400000);
+        const e = emb(0xc0392b, "🎄  NATAL BORN TO DREAM",
+          faltam === 0 ? "**🎅 Feliz Natal!** Hoje é dia 25!" : `Faltam **${faltam} dia(s)** para o Natal! 🎁`);
+        if (hoje.slice(5, 7) === "12") {
+          const a = await api(`/api/analytics?start=${ano}-12-01&end=${hoje}`, 60000);
+          if (!a.partial && a.salesTotalRobux != null) {
+            e.addFields(
+              { name: "❄️ Vendas em dezembro", value: `${fmtN(a.sales)} vendas • ${fmtR(a.salesTotalRobux)}`, inline: false },
+              { name: "🎁 Item mais pedido", value: (a.ranking || [])[0] ? `${a.ranking[0].name} — ${fmtN(a.ranking[0].vendas)}x` : "—", inline: false }
+            );
+          }
+        }
         await it.editReply({ embeds: [e] });
 
       } else if (n === "itens") {

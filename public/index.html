@@ -144,7 +144,7 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 <img src="/logo.png" alt="" class="logo" onerror="this.outerHTML='<div class=\'logo\'>B</div>'">
 <div><h1 id="groupName">Born to Dream</h1><small id="clock">—</small></div>
 <div class="top-right"><strong>Id do grupo: <span id="groupId">—</span></strong></div>
-<div class="top-btns"><button class="iconbtn" id="sfxBtn" title="Sons de clique" aria-label="Ligar/desligar sons de clique">🖱️</button><button class="iconbtn" id="musicBtn" title="Música" aria-label="Ligar/desligar música">🎵</button><button class="iconbtn" onclick="loadAll(true)" title="Atualizar agora" aria-label="Atualizar agora">↻ Atualizar</button></div>
+<div class="top-btns"><button class="iconbtn" id="natalBtn" title="Tema de Natal" aria-label="Ligar/desligar tema de Natal" style="display:none">🎄</button><button class="iconbtn" id="sfxBtn" title="Sons de clique" aria-label="Ligar/desligar sons de clique">🖱️</button><button class="iconbtn" id="musicBtn" title="Música" aria-label="Ligar/desligar música">🎵</button><button class="iconbtn" onclick="loadAll(true)" title="Atualizar agora" aria-label="Atualizar agora">↻ Atualizar</button></div>
 </div>
 
 <div id="view-dashboard" class="view active">
@@ -237,26 +237,32 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 let DAYS=1, CUSTOM=null, DATA=null, LAST_TX=null, MINI_TX=null, chartType={dia:"bar",hora:"bar",dia2:"bar"};
 let memCursor="", memLoaded=[], memRole="", ALL_TX=[], ALL_MODE=false;
 // ── sessão: sem login, vai para a tela de senha ──
-(async()=>{ try{ const r=await fetch("/api/me"); if(r.status===401||r.status===503){
+(async()=>{ try{ const r=await fetch("/api/me",{headers:{"X-Active":"1"}}); if(r.status===401||r.status===503){
   location.replace("/login.html?next="+encodeURIComponent(location.pathname+location.search)); } }catch{} })();
 // ── metas configuráveis (vêm do servidor) ──
-let GOALS=[];
+let GOALS=[], GOAL_PERIOD=30, GOAL_SUM=null;
 async function loadGoals(){
-  try{ const j=await(await fetch("/api/goals")).json(); GOALS=(j.goals||[]).slice(); }catch{ GOALS=[]; }
+  try{ const j=await(await fetch("/api/goals")).json(); GOALS=(j.goals||[]).slice(); GOAL_PERIOD=Math.min(Math.max(parseInt(j.period,10)||30,1),90); }catch{ GOALS=[]; }
+  await loadGoalSum();
   paintGoals();
 }
-function salesIn30(){
-  const d=DATA&&DATA.byDay||[];
-  return d.slice(0,30).reduce((s,x)=>s+(x.robux||0),0);
+/* metas medem o período DAS METAS (ex.: 30 dias), não o filtro da tela.
+   Antes somava o byDay do filtro atual: com "Hoje" selecionado a meta de 30
+   dias mostrava só o dia de hoje. */
+async function loadGoalSum(){
+  try{ const a=await(await api("/api/analytics?days="+GOAL_PERIOD)).json(); if(a&&a.salesTotalRobux!=null){ GOAL_SUM=a.salesTotalRobux; checkMeta(GOAL_SUM); } }catch{}
 }
+function salesIn30(){ return GOAL_SUM??0; }
 function paintGoals(){
   const box=$("goalBox"); if(!box) return;
+  const head=document.querySelector(".goalbox .ghead b"); if(head) head.textContent=`🎯 Metas dos últimos ${GOAL_PERIOD} dias`;
   if(!GOALS.length){ box.innerHTML="<p class='msg'>Nenhuma meta definida. Adicione uma abaixo.</p>"; return; }
+  if(GOAL_SUM==null){ box.innerHTML="<p class='msg'>↻ Calculando o progresso das metas...</p>"; return; }
   const s=salesIn30();
   box.innerHTML=GOALS.map(g=>{
     const pct=Math.max(0,Math.min(100,Math.round(s/g*100)));
     const done=s>=g;
-    return `<div class="goalbox"><div class="ghead"><b>${fmt(g)} ${done?'<span class="tag g">batida</span>':'<span class="tag n">'+pct+'%</span>'}</b><small>${fmt(s)} / ${fmt(g)} em 30 dias</small></div><div class="bar"><i style="width:${pct}%"></i></div></div>`;
+    return `<div class="goalbox"><div class="ghead"><b>${fmt(g)} ${done?'<span class="tag g">batida</span>':'<span class="tag n">'+pct+'%</span>'}</b><small>${fmt(s)} / ${fmt(g)} em ${GOAL_PERIOD} dias</small></div><div class="bar"><i style="width:${pct}%"></i></div></div>`;
   }).join("");
 }
 window.saveGoals=async()=>{
@@ -265,7 +271,7 @@ window.saveGoals=async()=>{
   const period=parseInt($("goalPeriod").value||"30",10)||30;
   try{
     const j=await(await fetch("/api/goals",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({goals,period})})).json();
-    GOALS=j.goals||[]; paintGoals(); loadAnalytics(); MB_toast("Metas salvas");
+    GOALS=j.goals||[]; GOAL_PERIOD=j.period||GOAL_PERIOD; GOAL_SUM=null; paintGoals(); await loadGoalSum(); paintGoals(); MB_toast("Metas salvas");
   }catch{}
 };
 // skeleton de carregamento nos cards
@@ -312,7 +318,7 @@ window.mbToggleGoalForm=()=>{
   const f=$("goalForm");
   const open=f.style.display!=="none";
   f.style.display=open?"none":"block";
-  if(!open){ $("goalIn").value=GOALS.join(","); $("goalPeriod").value=30; }
+  if(!open){ $("goalIn").value=GOALS.join(","); $("goalPeriod").value=GOAL_PERIOD; }
 };
 window.mbLogout=async()=>{
   try{ await fetch("/api/logout",{method:"POST"}); }catch{}
@@ -331,7 +337,15 @@ function MB_toast(msg){
   t.textContent=msg; t.style.opacity="1"; t.style.transition="opacity .3s";
   clearTimeout(t._h); t._h=setTimeout(()=>{ t.style.opacity="0"; },2200);
 }
-async function api(p,o={}){ const h={}; if(o.body) h["Content-Type"]="application/json"; const r=await fetch(p,{...o,headers:{...h,...(o.headers||{})}}); return r; }
+/* sessão de 2 h por inatividade: só uso de verdade (clique/tecla/toque nos
+   últimos 2 min) renova o prazo no servidor. Passou do limite sem usar → senha. */
+let lastUse=Date.now();
+["pointerdown","keydown","touchstart","wheel"].forEach(ev=>document.addEventListener(ev,()=>{ lastUse=Date.now(); },{passive:true}));
+const IDLE_MS=2*60*60*1000;
+function goLogin(){ location.replace("/login.html?next="+encodeURIComponent(location.pathname+location.search)); }
+setInterval(()=>{ if(Date.now()-lastUse>IDLE_MS) goLogin(); },60000);
+async function api(p,o={}){ const h={}; if(o.body) h["Content-Type"]="application/json"; if(Date.now()-lastUse<120000) h["X-Active"]="1";
+const r=await fetch(p,{...o,headers:{...h,...(o.headers||{})}}); if(r.status===401) goLogin(); return r; }
 
 document.querySelectorAll("#nav .nav").forEach(b=>b.onclick=()=>{ document.querySelectorAll("#nav .nav").forEach(x=>x.classList.remove("active")); b.classList.add("active"); document.querySelectorAll(".view").forEach(v=>v.classList.remove("active")); $("view-"+b.dataset.tab).classList.add("active"); window.scrollTo(0,0); const m=document.querySelector(".main"); if(m) m.scrollTo(0,0); loadAnalytics(); });
 function goTab(tab){
@@ -406,7 +420,7 @@ if(AC&&AC.state==="suspended") AC.resume();
 if("speechSynthesis" in window){ try{ speechSynthesis.getVoices(); }catch{} }
 if("Notification" in window&&Notification.permission==="default"){ try{Notification.requestPermission();}catch{} }
 }catch{}
-},{once:false}));
+},{once:true}));  // 1x basta: antes pedia permissão a CADA clique
 function saleAlert(t){
 try{
 document.body.style.transition="background .3s"; document.body.style.background="#2a1503";
@@ -450,23 +464,57 @@ if(AC.state==="suspended") AC.resume();
 if(musicOn) return; musicOn=true; localStorage.setItem("music","1"); $("musicBtn").textContent="🎵";
 startPad();
 }
+/* ── música natalina: melodias tradicionais (domínio público) com timbre de sino ──
+   Toca quando o tema de Natal está ligado; fora dele, segue a trilha relaxante. */
+const XMAS_SONGS=[
+ {bpm:200,n:[ // Jingle Bells (refrão)
+  ["E5",1],["E5",1],["E5",2],["E5",1],["E5",1],["E5",2],["E5",1],["G5",1],["C5",1.5],["D5",.5],["E5",4],
+  ["F5",1],["F5",1],["F5",1.5],["F5",.5],["F5",1],["E5",1],["E5",1],["E5",.5],["E5",.5],["E5",1],["D5",1],["D5",1],["E5",1],["D5",2],["G5",2],
+  ["E5",1],["E5",1],["E5",2],["E5",1],["E5",1],["E5",2],["E5",1],["G5",1],["C5",1.5],["D5",.5],["E5",4],
+  ["F5",1],["F5",1],["F5",1.5],["F5",.5],["F5",1],["E5",1],["E5",1],["E5",.5],["E5",.5],["G5",1],["G5",1],["F5",1],["D5",1],["C5",4]]},
+ {bpm:170,n:[ // We Wish You a Merry Christmas
+  ["D4",1],["G4",1],["G4",.5],["A4",.5],["G4",.5],["F#4",.5],["E4",1],["C4",1],["E4",1],
+  ["A4",1],["A4",.5],["B4",.5],["A4",.5],["G4",.5],["F#4",1],["D4",1],["D4",1],
+  ["B4",1],["B4",.5],["C5",.5],["B4",.5],["A4",.5],["G4",1],["E4",1],["D4",.5],["D4",.5],["E4",1],["A4",1],["F#4",1],["G4",3]]},
+];
+const NOTE_HZ={"C4":261.63,"D4":293.66,"E4":329.63,"F#4":369.99,"G4":392,"A4":440,"B4":493.88,"C5":523.25,"D5":587.33,"E5":659.25,"F5":698.46,"G5":783.99};
+let songBus=null, songIdx=0;
+function bell(out,f,t,d){
+  const o=AC.createOscillator(), o2=AC.createOscillator(), g=AC.createGain();
+  o.type="sine"; o.frequency.value=f; o2.type="triangle"; o2.frequency.value=f*2;
+  g.gain.setValueAtTime(0.0001,t); g.gain.exponentialRampToValueAtTime(0.05,t+0.015); g.gain.exponentialRampToValueAtTime(0.0001,t+Math.max(.35,d*1.6));
+  o.connect(g); o2.connect(g); g.connect(out); o.start(t); o2.start(t); o.stop(t+Math.max(.4,d*1.7)); o2.stop(t+Math.max(.4,d*1.7));
+}
+function playXmas(){
+  if(!musicOn) return;
+  if(songBus){ try{ songBus.disconnect(); }catch{} } // corta o que estava agendado (evita sobrepor ao voltar pra aba)
+  songBus=AC.createGain(); songBus.gain.value=0.6; songBus.connect(AC.destination);
+  const s=XMAS_SONGS[songIdx++%XMAS_SONGS.length], beat=60/s.bpm; let t=AC.currentTime+.2;
+  for(const [nm,b] of s.n){ const d=b*beat; bell(songBus,NOTE_HZ[nm],t,d); t+=d; }
+  padTimer=setTimeout(playXmas,(t-AC.currentTime+4)*1000); // 4 s de respiro e vem a próxima
+}
 function startPad(){
 if(!musicOn) return;
+if(document.body.classList.contains("natal")){ playXmas(); return; }
 let i=0;
 const play=()=>{ if(!musicOn) return; const g=AC.createGain(); g.gain.value=0.0; const f=AC.createBiquadFilter(); f.type="lowpass"; f.frequency.value=700; f.connect(g); g.connect(AC.destination); g.gain.linearRampToValueAtTime(0.012,AC.currentTime+4); g.gain.linearRampToValueAtTime(0.0,AC.currentTime+4.5);
 TRACKS[trackIdx%TRACKS.length][i%4].forEach(fr=>{ const o=AC.createOscillator(); o.type="sine"; o.frequency.value=fr; o.connect(f); o.start(); o.stop(AC.currentTime+4.6); }); i++; if(i%4===0) trackIdx++; padTimer=setTimeout(play,3800); };
 play();
 }
-function restartPad(){ clearTimeout(padTimer); startPad(); }
-if(localStorage.getItem("music")==="1"){ musicOn=true; $("musicBtn").textContent="🎵"; }
+function restartPad(){ clearTimeout(padTimer); if(songBus){ try{ songBus.disconnect(); }catch{} songBus=null; } startPad(); }
+// (antes marcava musicOn=true aqui sem tocar nada — e startMusic() via "já ligada" e não tocava)
 function stopMusic(){ musicOn=false; localStorage.setItem("music","0"); clearTimeout(padTimer); $("musicBtn").textContent="🔇"; if(AC) AC.suspend(); }
 function pauseMusic(){ clearTimeout(padTimer); if(AC) AC.suspend(); }
 function resumeMusic(){ if(!musicOn||!AC) return; if(AC.state==="suspended") AC.resume(); restartPad(); }
 document.addEventListener("visibilitychange",()=>{ if(document.hidden) pauseMusic(); else resumeMusic(); });
 window.addEventListener("blur",()=>pauseMusic());
 window.addEventListener("focus",()=>resumeMusic());
-setTimeout(()=>{ try{ startMusic(); }catch{} },1500);
-["pointerdown","keydown"].forEach(ev=>document.addEventListener(ev,()=>{ if(!musicOn){ try{startMusic();}catch{} } },{once:true}));
+/* música: respeita quem desligou. Antes ela religava sozinha no 1º clique
+   de cada visita mesmo com o 🔇 escolhido. */
+const musicOff=()=>localStorage.getItem("music")==="0";
+if(musicOff()) $("musicBtn").textContent="🔇";
+setTimeout(()=>{ if(!musicOff()){ try{ startMusic(); }catch{} } },1500);
+["pointerdown","keydown"].forEach(ev=>document.addEventListener(ev,()=>{ if(!musicOn&&!musicOff()){ try{startMusic();}catch{} } },{once:true}));
 
 const YOPTS={beginAtZero:true,grace:"15%",grid:{color:"rgba(255,255,255,.08)"},ticks:{color:"#ffffff",maxTicksLimit:6,font:{size:18,weight:"700"},callback:v=>Number.isInteger(v)?fmt(v):""}};
 const XOPTS={grid:{display:false},ticks:{color:"#e2e5ec",font:{size:14},maxRotation:0,minRotation:0,autoSkip:true,maxTicksLimit:10}};
@@ -475,10 +523,11 @@ const cv=$(id), tb=$(tblId); if(!cv) return;
 if(cv._c){cv._c.destroy();cv._c=null;}
 if(type==="text"){ cv.style.display="none"; tb.innerHTML=`<table class="datatable"><tr><th>Período</th><th style="text-align:right">Valor</th></tr>${labels.map((l,i)=>`<tr><td>${Array.isArray(l)?l.join(" "):l}</td><td style="text-align:right">${fmt(vals[i])}</td></tr>`).join("")}</table>`; return; }
 cv.style.display="block"; tb.innerHTML="";
-const ctx=cv.getContext("2d"); const g=ctx.createLinearGradient(0,0,0,300); g.addColorStop(0,"#ff7a00"); g.addColorStop(1,"rgba(255,122,0,0.10)");
+const [cMain,cFade,cFill]=accent();
+const ctx=cv.getContext("2d"); const g=ctx.createLinearGradient(0,0,0,300); g.addColorStop(0,cMain); g.addColorStop(1,cFade);
 const maxT=labels.length>30?7:10;
 const xScale={grid:{display:false},ticks:{color:"#ffffff",font:{size:16,weight:"600"},maxRotation:0,minRotation:0,autoSkip:true,maxTicksLimit:maxT}};
-cv._c=new Chart(cv,{type:type==="line"?"line":"bar",data:{labels: type==="line"?labels.map(l=>Array.isArray(l)?l.join(" "):l):labels,datasets:[{data:vals,backgroundColor:type==="line"?"rgba(255,122,0,0.25)":g,borderColor:"#ff7a00",borderWidth:2,borderRadius:7,barPercentage:0.65,categoryPercentage:0.8,fill:type==="line",tension:.35,pointRadius:4,pointHoverRadius:7,pointHitRadius:20}]},options:{layout:{padding:{left:6,right:14,top:4}},plugins:{legend:{display:false},tooltip:{enabled:true,mode:"index",intersect:false,callbacks:{label:c=>" "+fmt(c.raw)}}},interaction:{mode:"index",intersect:false},scales:{x:xScale,y:YOPTS}}});
+cv._c=new Chart(cv,{type:type==="line"?"line":"bar",data:{labels: type==="line"?labels.map(l=>Array.isArray(l)?l.join(" "):l):labels,datasets:[{data:vals,backgroundColor:type==="line"?cFill:g,borderColor:cMain,borderWidth:2,borderRadius:7,barPercentage:0.65,categoryPercentage:0.8,fill:type==="line",tension:.35,pointRadius:4,pointHoverRadius:7,pointHitRadius:20}]},options:{layout:{padding:{left:6,right:14,top:4}},plugins:{legend:{display:false},tooltip:{enabled:true,mode:"index",intersect:false,callbacks:{label:c=>" "+fmt(c.raw)}}},interaction:{mode:"index",intersect:false},scales:{x:xScale,y:YOPTS}}});
 }
 function renderAllCharts(){
 if(!DATA) return;
@@ -542,7 +591,7 @@ if(curId&&newer) LAST_TX=curId;
 if(isNew){ const t=a.transactions[0]; saleAlert(t); loadDaily(); loadBalance(true); }
 DATA=a; ALL_MODE=false;
 $("connection").textContent="Ligado";
-const when=a.savedAt?new Date(a.savedAt).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
+const when=a.savedAt?new Date(a.savedAt).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}):"";
 const upd=new Date().toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",hour:"2-digit",minute:"2-digit",second:"2-digit"});
 $("status").textContent=(window._open?"🔓 sem chave • ":"")+(a.stale?`⚠ offline — salvos de ${when} • `:a.partial?`⚠ parcial${a.txError?` (erro ${a.txError})`:""} • `:`✓ `)+`${fmt(a.sales??0)} vendas • ${a.range||a.days+" dias"}${a.historiaCompleta===false?" • ⏳ completando histórico":""}${isNew?" • Nova venda!":""} • atual. ${upd}`;
 $("k-per-label").textContent=`Período (${a.days} dia${a.days>1?"s":""})`;
@@ -566,7 +615,7 @@ $("vendas-count").textContent=`${fmt(a.sales)} no filtro`;
 
 // vendas do filtro atual (dia ou período)
 function rangeSet(){ return new Set((DATA?.byDay||[]).map(d=>d.date)); }
-function txRow(t){ const d=new Date(t.created).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); const item=t.assetId?`<a href="https://www.roblox.com/catalog/${t.assetId}/x" target="_blank">${t.assetName}</a>`:t.assetName; const buyer=(t.buyerId&&t.buyerType==="User")?`<a href="https://www.roblox.com/users/${t.buyerId}/profile" target="_blank">${t.buyerName}</a>`:(t.buyerName||"—"); return `<tr><td>${d}</td><td>${item}</td><td>${buyer}</td><td style="text-align:right">${fmt(t.robux)}</td></tr>`; }
+function txRow(t){ const d=new Date(t.created).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); const item=t.assetId?`<a href="https://www.roblox.com/catalog/${t.assetId}/x" target="_blank">${t.assetName}</a>`:t.assetName; const buyer=(t.buyerId&&t.buyerType==="User")?`<a href="https://www.roblox.com/users/${t.buyerId}/profile" target="_blank">${t.buyerName}</a>`:(t.buyerName||"—"); return `<tr><td>${d}</td><td>${item}</td><td>${buyer}</td><td style="text-align:right">${fmt(t.robux)}</td></tr>`; }
 function renderTx(q){
 if(ALL_MODE) return renderTxAll(q);
 q=(q||"").toLowerCase();
@@ -624,14 +673,14 @@ B.innerHTML=`<p class="msg"><b style="color:#fff;font-size:20px">${$("k-disp").t
 const tot=p.pendingRobux??p.totalPending??0;
 const rows=(p.porData||p.upcoming||[]);
 B.innerHTML=`<p class="msg"><b style="color:#fff;font-size:20px">${fmt(tot)}</b> pendentes em ${p.pendingCount||0} vendas${p.stale?" • ⚠ dados salvos":""}</p>
-${p.proximo?`<p class="msg">Próximo a cair: <b style="color:hsl(var(--orange))">${p.proximo.date}</b> — ${fmt(p.proximo.robux)}${p.proximo.emDias!=null?` <span class="tag b">em ${p.proximo.emDias} dias</span>`:""}</p>`:`<p class="msg">Nada pendente agora.</p>`}
+${p.proximo?`<p class="msg">Próximo a cair: <b style="color:var(--orange2)">${p.proximo.date}</b> — ${fmt(p.proximo.robux)}${p.proximo.emDias!=null?` <span class="tag b">em ${p.proximo.emDias} dias</span>`:""}</p>`:`<p class="msg">Nada pendente agora.</p>`}
 ${p.atrasado?`<p class="msg err">Atrasado: ${p.atrasado.date} — ${fmt(p.atrasado.robux)}</p>`:""}
 <div style="max-height:300px;overflow:auto"><table class="datatable"><tr><th>Cai em</th><th style="text-align:right">Valor</th></tr>${rows.map(u=>`<tr${u.date===p.proximo?.date?` style="background:rgba(255,122,0,.12)"`:""}><td>${u.date}${u.futuro===false?" <small>(atrasado)</small>":u.date===p.proximo?.date?" ◀ próxima":""}</td><td style="text-align:right">${fmt(u.robux)}</td></tr>`).join("")}</table></div>`;
 }else{
 const tot=p.totalPending??0;
 const rows=(p.porData||[]);
 B.innerHTML=`<p class="msg">Total a liberar: <b style="color:#fff;font-size:18px">${fmt(tot)}</b> • o Roblox paga ~30 dias depois de cada venda</p>
-${p.proximo?`<p class="msg">Próxima: <b style="color:hsl(var(--orange))">${p.proximo.date}</b> — ${fmt(p.proximo.robux)}${p.proximo.emDias!=null?` (faltam ${p.proximo.emDias} dias)`:""}</p>`:""}
+${p.proximo?`<p class="msg">Próxima: <b style="color:var(--orange2)">${p.proximo.date}</b> — ${fmt(p.proximo.robux)}${p.proximo.emDias!=null?` (faltam ${p.proximo.emDias} dias)`:""}</p>`:""}
 <div style="max-height:300px;overflow:auto"><table class="datatable"><tr><th>Cai em</th><th style="text-align:right">Valor</th></tr>${rows.map(u=>`<tr><td>${u.date}</td><td style="text-align:right">${fmt(u.robux)}</td></tr>`).join("")}</table></div>`;
 }
 }catch{ B.innerHTML="<p class='msg err'>Não consegui carregar. Tente de novo.</p>"; }
@@ -647,7 +696,7 @@ if(!r||!r.ok||!j||j.error){ $("mTitle").textContent="Item"; $("mBody").innerHTML
 $("mTitle").innerHTML=`${j.name||"Item"} ${j.assetId&&j.assetId!=="null"?`<a href="https://www.roblox.com/catalog/${j.assetId}/x" target="_blank" class="fbtn" style="text-decoration:none;font-size:12px">Abrir UGC ↗</a>`:""}`;
 $("mBody").innerHTML=`<p class="msg">${fmt(j.vendas)} vendas • ${fmt(j.robux)} no total ${j.range?`• ${j.range}`:""}</p><div class="cols2">
 <div><h4>Vendas por dia (${(j.byDay||[]).length} dias)</h4><div style="max-height:320px;overflow:auto"><table class="datatable"><tr><th>Dia</th><th style="text-align:right">Vendas</th><th style="text-align:right">Valor</th></tr>${(j.byDay||[]).map(d=>`<tr><td>${d.date}</td><td style="text-align:right">${d.vendas}</td><td style="text-align:right">${fmt(d.robux)}</td></tr>`).join("")}</table></div></div>
-<div><h4>Quem comprou (${(j.buyers||[]).length})</h4><div style="max-height:320px;overflow:auto"><table class="datatable"><tr><th>Horário</th><th>Comprador</th></tr>${(j.buyers||[]).map(b=>`<tr><td>${new Date(b.at).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</td><td>${b.id?`<a href="https://www.roblox.com/users/${b.id}/profile" target="_blank">${b.name}</a>`:b.name}</td></tr>`).join("")}</table></div></div>
+<div><h4>Quem comprou (${(j.buyers||[]).length})</h4><div style="max-height:320px;overflow:auto"><table class="datatable"><tr><th>Horário</th><th>Comprador</th></tr>${(j.buyers||[]).map(b=>`<tr><td>${new Date(b.at).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}</td><td>${b.id?`<a href="https://www.roblox.com/users/${b.id}/profile" target="_blank">${b.name}</a>`:b.name}</td></tr>`).join("")}</table></div></div>
 </div>`;
 }
 
@@ -790,8 +839,56 @@ const t=ranges.find(r=>now>=r.s&&now<=r.e);
 if(!t) return;
 window._hgreet=" • "+t.greet;
 const box=$("decor");
+if(box.dataset.on===t.greet) return; // "Atualizar" chamava de novo e empilhava enfeites
+box.dataset.on=t.greet; box.innerHTML="";
 for(let i=0;i<5;i++){ const s=document.createElement("span"); s.textContent=t.e2[i%t.e2.length]; s.style.left=(i*19+Math.random()*5)+"%"; s.style.animationDuration=(11+Math.random()*7)+"s"; s.style.animationDelay=(Math.random()*10)+"s"; box.appendChild(s); }
 }
+/* ═══════════ TEMA NATALINO ═══════════
+   Liga sozinho de 1/12 a 6/1 (horário de SP). O botão 🎄 liga/desliga e a
+   escolha fica salva neste navegador. Neve em canvas leve (some com
+   "reduzir movimento" do sistema e pausa com a aba escondida). */
+function natalSeason(){
+  const k=new Date().toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"}); const md=k.slice(5);
+  return md>="12-01"||md<="01-06";
+}
+function natalOn(){ const p=localStorage.getItem("natal"); return p==="1"||(p!=="0"&&natalSeason()); }
+let snowRAF=null;
+function startSnow(){
+  if(snowRAF||matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  let cv=$("snow"); if(!cv){ cv=document.createElement("canvas"); cv.id="snow"; document.body.appendChild(cv); }
+  const ctx=cv.getContext("2d"); let W,H,flakes;
+  const size=()=>{ W=cv.width=innerWidth; H=cv.height=innerHeight; const n=Math.min(90,Math.round(W*H/22000));
+    flakes=Array.from({length:n},()=>({x:Math.random()*W,y:Math.random()*H,r:.8+Math.random()*2.2,s:.3+Math.random()*.9,w:Math.random()*6.28})); };
+  size(); addEventListener("resize",size);
+  const tick=()=>{ snowRAF=requestAnimationFrame(tick); if(document.hidden) return;
+    ctx.clearRect(0,0,W,H); ctx.fillStyle="rgba(255,255,255,.75)"; ctx.beginPath();
+    for(const f of flakes){ f.y+=f.s; f.w+=.01; f.x+=Math.sin(f.w)*.35; if(f.y>H+4){ f.y=-4; f.x=Math.random()*W; }
+      ctx.moveTo(f.x,f.y); ctx.arc(f.x,f.y,f.r,0,6.28); }
+    ctx.fill(); };
+  tick();
+}
+function stopSnow(){ if(snowRAF) cancelAnimationFrame(snowRAF); snowRAF=null; const cv=$("snow"); if(cv) cv.remove(); }
+const HAT_SVG='<svg class="xmas-hat" viewBox="0 0 60 48" aria-hidden="true"><path d="M6 38 C14 14 30 4 50 10 L44 30 Z" fill="#e23b3b"/><rect x="2" y="34" width="46" height="10" rx="5" fill="#fff"/><circle cx="51" cy="10" r="6" fill="#fff"/></svg>';
+function applyNatal(){
+  const on=natalOn();
+  document.body.classList.toggle("natal",on);
+  const b=$("natalBtn"); if(b){ b.style.display=(natalSeason()||localStorage.getItem("natal")==="1")?"":"none"; b.style.opacity=on?"1":"0.4"; }
+  document.querySelector('meta[name="theme-color"]').setAttribute("content",on?"#0a0f0d":"#ff7a00");
+  document.querySelectorAll(".top-clean .logo, .brand img, .brand .logo").forEach(el=>{
+    const w=el.parentElement.classList.contains("logo-wrap")?el.parentElement:null;
+    if(on&&!w){ const s=document.createElement("span"); s.className="logo-wrap"; el.replaceWith(s); s.appendChild(el); s.insertAdjacentHTML("beforeend",HAT_SVG); }
+    if(!on&&w){ const h=w.querySelector(".xmas-hat"); if(h) h.remove(); }
+    if(on&&w&&!w.querySelector(".xmas-hat")) w.insertAdjacentHTML("beforeend",HAT_SVG);
+  });
+  if(on){ window._hgreet=" • 🎄 Boas festas!"; startSnow(); } else { if(window._hgreet==" • 🎄 Boas festas!") window._hgreet=""; stopSnow(); }
+  if(DATA) renderAllCharts(); // gráficos trocam de cor junto
+  if(musicOn&&AC&&AC.state==="running"&&window._natalWas!==on) restartPad(); // troca a trilha junto com o tema
+  window._natalWas=on;
+}
+$("natalBtn").onclick=()=>{ localStorage.setItem("natal",natalOn()?"0":"1"); applyNatal(); };
+// cor principal dos gráficos acompanha o tema
+function accent(){ return document.body.classList.contains("natal")?["#e23b3b","rgba(31,157,85,0.15)","rgba(226,59,59,0.25)"]:["#ff7a00","rgba(255,122,0,0.10)","rgba(255,122,0,0.25)"]; }
+
 // confete ao bater nova meta (1x no dia)
 function checkMeta(sales30){
 const METAS=GOALS.length?GOALS:[50,100,200,300,500,750,1000,1500,2000,3000,5000];
@@ -802,30 +899,45 @@ if((st.m||0)>=hit) return; // cada meta comemora 1 única vez
 localStorage.setItem("confettiMeta",JSON.stringify({m:hit}));
 if(typeof confetti!=="undefined"){ setTimeout(()=>{ confetti({particleCount:160,spread:75,origin:{y:.6}}); setTimeout(()=>confetti({particleCount:90,angle:60,spread:60,origin:{x:0}}),300); setTimeout(()=>confetti({particleCount:90,angle:120,spread:60,origin:{x:1}}),500); },800); }
 }
-async function checkMetaSoon(){
-try{ const a=await (await api("/api/analytics?days=30")).json(); if(a.sales!=null) checkMeta(a.sales); }catch{}
-}
+// (a checagem do confete agora roda em loadGoalSum, com Robux do período das metas —
+//  antes comparava QUANTIDADE de vendas com metas que são em Robux)
+async function checkMetaSoon(){}
 
 // membros TODOS: carrega a lista inteira aos poucos, com progresso
-let todosStop=false;
+/* Antes: (1) clicar em "Atualizar" iniciava OUTRA varredura junto com a
+   anterior, e as duas zeravam a lista uma da outra; (2) em ~60 páginas o
+   servidor respondia 429 (limite de 60/min) e a varredura parava no meio,
+   então ~4 mil de 10 mil membros apareciam. Agora: uma varredura por vez,
+   ritmo de ~1 página/s e espera quando o limite responde. */
+let todosGen=0;
 async function loadTodosPreview(){
-todosStop=false;
+const gen=++todosGen;
 try{
 const j=await (await api("/api/roles")).json();
 const base=(j.roles||[]).find(r=>r.isBase)||(j.roles||[]).sort((a,b)=>(b.memberCount||0)-(a.memberCount||0))[0];
 if(!base) return;
 memLoaded=[]; memCursor="";
-let pages=0;
-while(!todosStop){
-const u=await (await api(`/api/members?roleId=${base.id}&limit=100&cursor=${encodeURIComponent(memCursor)}`)).json();
+let pages=0, falhas=0;
+while(gen===todosGen){
+const r=await api(`/api/members?roleId=${base.id}&limit=100&cursor=${encodeURIComponent(memCursor)}`);
+if(gen!==todosGen) return;
+if(!r.ok){
+  if(++falhas>8) break;
+  const ra=parseInt(r.headers.get("retry-after")||"0",10);
+  await new Promise(rr=>setTimeout(rr,Math.max(ra*1000,4000*falhas)));
+  continue;
+}
+falhas=0;
+const u=await r.json();
 memLoaded=memLoaded.concat(u.data||[]);
 memCursor=u.nextPageCursor||"";
 pages++;
 $("memList").innerHTML=`<p class="msg">Carregando membros... ${fmt(memLoaded.length)} até agora.</p>`;
 paintMembersClickable();
-if(!memCursor||pages>=120) break;
-await new Promise(r=>setTimeout(r,150));
+if(!memCursor||pages>=500) break;
+await new Promise(r=>setTimeout(r,1100));
 }
+if(gen!==todosGen) return;
 $("memList").innerHTML=$("memList").innerHTML+`<p class="msg">Total: ${fmt(memLoaded.length)} na lista. Clique num nome para ver o perfil.</p>`;
 }catch{}
 }
@@ -836,8 +948,8 @@ const shown=list.slice(0,500);
 $("memList").innerHTML=list.length?`<table class="datatable"><tr><th>ID</th><th>Usuário</th><th>Nome</th><th style="text-align:right">Perfil</th></tr>${shown.map(m=>`<tr><td>${m.userId}</td><td><a href="#" onclick="showProfile('${m.username}');return false">@${m.username}</a></td><td><a href="#" onclick="showProfile('${m.username}');return false" style="color:#fff">${m.displayName}</a></td><td style="text-align:right"><a href="https://www.roblox.com/users/${m.userId}/profile" target="_blank">Abrir</a></td></tr>`).join("")}</table><p class="msg">${fmt(shown.length)} de ${fmt(list.length)} (filtrados de ${fmt(memLoaded.length)} carregados). Clique num nome para ver o perfil.</p>`:"<p class='msg'>Digite acima para buscar qualquer pessoa do grupo.</p>";
 }
 
-async function loadAll(){ if(!(await brGate())) return; applyTheme(); checkMetaSoon(); await loadGroup(); await loadAnalytics(); loadTodosPreview(); loadDaily(); loadChatHistory(); loadGoals(); mbLogAccess(); }
-if("serviceWorker" in navigator){ window.addEventListener("load",()=>{ try{ navigator.serviceWorker.register("/sw.js"); }catch{} }); }
+async function loadAll(){ if(!(await brGate())) return; applyNatal(); if(!natalOn()) applyTheme(); checkMetaSoon(); await loadGroup(); await loadAnalytics(); loadTodosPreview(); loadDaily(); loadChatHistory(); loadGoals(); mbLogAccess(); }
+// (registro do service worker já é feito no <head>; o 2º registro aqui gerava erro solto no console)
 loadAll();
 setInterval(async()=>{ // vigia rápido: puxa as vendas frescas e avisa na hora
 if(!isLeader()) return;
