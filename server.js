@@ -16,7 +16,12 @@ app.disable("x-powered-by"); // não anuncia "Express" pra quem estiver sondando
 app.use(express.json({ limit: "256kb" }));
 const PORT = process.env.PORT || 3000;
 const GROUP_ID = process.env.ROBLOX_GROUP_ID || "190007685";
-const API_KEY = process.env.ROBLOX_API_KEY || "";
+/* várias chaves do Open Cloud: ROBLOX_API_KEY, ROBLOX_API_KEY_2, ROBLOX_API_KEY_3.
+   Cada chamada tenta uma por uma até achar a que tem a permissão. */
+const API_KEYS = ["ROBLOX_API_KEY", "ROBLOX_API_KEY_2", "ROBLOX_API_KEY_3"]
+  .map((name) => ({ name, key: String(process.env[name] || "").trim() }))
+  .filter((k) => k.key);
+const API_KEY = API_KEYS.length ? API_KEYS[0].key : "";
 const COOKIE_RAW = process.env.ROBLOX_COOKIE || "";
 const PANEL_PASS = process.env.PANEL_PASS || "";
 if (!PANEL_PASS && process.env.NODE_ENV === "production") {
@@ -328,6 +333,19 @@ async function pubGet(url, tries = 3) {
   }
   return { ok: false, ...(last || { error: "falha de rede" }) };
 }
+/** GET no Open Cloud tentando cada chave; 401/403 = essa chave não tem a permissão, tenta a próxima */
+async function cloudGet(pathUrl) {
+  let last = { ok: false, status: 0, data: null, key: null };
+  for (const k of API_KEYS) {
+    try {
+      const r = await fetch("https://apis.roblox.com" + pathUrl, { headers: { "x-api-key": k.key, Accept: "application/json" }, signal: AbortSignal.timeout(15000) });
+      const data = await readJson(r);
+      last = { ok: r.ok, status: r.status, data, key: k.name };
+      if (r.ok || (r.status !== 401 && r.status !== 403)) return last;
+    } catch (e) { last = { ok: false, status: 0, data: { error: e.message }, key: k.name }; }
+  }
+  return last;
+}
 // cache curto: evita martelar o Roblox (que limita e devolve vazio)
 const cache = new Map();
 let cacheHits = 0, cacheMisses = 0;
@@ -539,13 +557,11 @@ async function fetchGroupInfo() {
       if (r.ok && d.memberCount != null) return { ...groupFromV1(d), fonte: "cookie" };
     } catch {}
   }
-  // 3) Open Cloud com a ROBLOX_API_KEY
-  if (API_KEY) {
+  // 3) Open Cloud (qualquer uma das chaves configuradas)
+  if (API_KEYS.length) {
     try {
-      const r = await fetch(`https://apis.roblox.com/cloud/v2/groups/${encodeURIComponent(GROUP_ID)}`,
-        { headers: { "x-api-key": API_KEY, Accept: "application/json" } });
-      const d = await readJson(r);
-      if (r.ok && d.memberCount != null) {
+      const { ok, data: d } = await cloudGet(`/cloud/v2/groups/${encodeURIComponent(GROUP_ID)}`);
+      if (ok && d.memberCount != null) {
         const ownerId = String(d.owner || "").split("/").pop();
         return {
           id: String(d.id || GROUP_ID), displayName: d.displayName, name: d.displayName,
@@ -652,27 +668,8 @@ app.get("/api/members/search", async (req, res) => {
   }
 });
 
-// Registro oficial do grupo (cargos, postagens etc.) — usa a sessão do servidor.
-app.get("/api/audit", async (req, res) => {
-  try {
-    const url = new URL(`https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/audit-log`);
-    url.searchParams.set("limit", String(Math.min(parseInt(req.query.limit || "25", 10) || 25, 100)));
-    if (req.query.cursor) url.searchParams.set("cursor", req.query.cursor);
-    if (req.query.actionType) url.searchParams.set("actionType", req.query.actionType);
-    const cookie = buildCookieHeader();
-    if (!cookie) return res.status(503).json({ error: "Registro indisponível no momento." });
-    let r = await fetch(url.toString(), { headers: { Cookie: cookie, Accept: "application/json" } });
-    if (r.status === 403) {
-      const tk = r.headers.get("x-csrf-token");
-      if (tk) r = await fetch(url.toString(), { headers: { Cookie: cookie, Accept: "application/json", "X-CSRF-TOKEN": tk } });
-    }
-    const d = await readJson(r);
-    if (!r.ok) return res.status(r.status).json({ error: "Sem permissão para o registro oficial.", details: d });
-    return res.json(d);
-  } catch {
-    return res.status(500).json({ error: "Falha ao buscar registro." });
-  }
-});
+// (a rota antiga /api/audit, que só repassava o JSON cru do Roblox, foi trocada
+//  pela versão traduzida e guardada mais abaixo — seção "LOGS DO GRUPO")
 
 // Eventos locais (entradas/saídas detetadas + produtos novos)
 app.get("/api/events", (_req, res) => {
@@ -1522,6 +1519,8 @@ app.get("/api/access-log", async (req, res) => {
 });
 
 /* ── log de acesso (avisa no Discord quando alguem entra no painel) ── */
+const acessoAvisado = new Map(); // "ip|navegador" -> último aviso (ms); sobrevive a restart
+store.read("acessoAvisado", {}).then((o) => { for (const [k, t] of Object.entries(o || {})) if (Date.now() - t < 2 * 3600 * 1000) acessoAvisado.set(k, t); }).catch(() => {});
 app.post("/api/access-log", async (req, res) => {
   const ip = guard.clientIp(req);
   const ua =String(req.headers["user-agent"] || "?").slice(0, 180);
@@ -1534,6 +1533,15 @@ app.post("/api/access-log", async (req, res) => {
     log.unshift({ ip, ua, page, when });
     await store.write("accessLog", log.slice(0, 200));
   } catch {}
+  /* o painel registra a cada página aberta/recarregada: o Discord só recebe
+     1 aviso por pessoa (mesmo IP + mesmo navegador) a cada 2 h. O log do
+     /ips continua contando todos os acessos. */
+  const dk = ip + "|" + ua;
+  const ult = acessoAvisado.get(dk) || 0;
+  if (Date.now() - ult < 2 * 3600 * 1000) return;
+  acessoAvisado.set(dk, Date.now());
+  for (const [k, t] of acessoAvisado) if (Date.now() - t > 2 * 3600 * 1000) acessoAvisado.delete(k);
+  store.write("acessoAvisado", Object.fromEntries(acessoAvisado)).catch(() => {});
   if (global.__btdNotifyAccess) {
     let geo = null;
     try { geo = await geoLookup(ip); } catch {}
@@ -1557,8 +1565,12 @@ function compactItem(i) {
     id: String(i.id), name: i.name || "Item", price: i.price ?? i.lowestPrice ?? null,
     created: i.itemCreatedUtc || null, type: (i.taxonomy && i.taxonomy[0] && i.taxonomy[0].taxonomyName) || null,
     favorites: i.favoriteCount ?? null, itemType: i.itemType || "Asset",
+    // à venda de verdade: tem preço e não está "fora de venda" (UGC de teste vem isOffSale + sem preço)
+    venda: !i.isOffSale && (i.price ?? i.lowestPrice) != null,
   };
 }
+/** item à venda? (itens salvos antes deste campo existir: decide pelo preço) */
+const aVenda = (i) => (i.venda != null ? !!i.venda : i.price != null);
 async function refreshCatalog() {
   if (catalogo.rodando) return catalogo.items;
   catalogo.rodando = true;
@@ -1579,10 +1591,13 @@ async function refreshCatalog() {
     }
     const parcial = !!cursor;
     const antes = new Set(catalogo.items.map((i) => i.id));
+    const antesVenda = new Set(catalogo.items.filter(aVenda).map((i) => i.id));
     // leitura parcial nunca APAGA item: só acrescenta/atualiza
     if (parcial) for (const i of catalogo.items) if (!todos.has(i.id)) todos.set(i.id, i);
     const lista = [...todos.values()].sort((a, b) => String(b.created || "").localeCompare(String(a.created || "")));
-    const novos = antes.size ? lista.filter((i) => !antes.has(i.id)) : []; // 1ª leitura não anuncia nada
+    // anuncia quando o item ENTRA À VENDA (teste fora de venda não é anunciado;
+    // quando você coloca à venda depois, aí sim avisa). 1ª leitura não anuncia nada.
+    const novos = antes.size ? lista.filter((i) => aVenda(i) && !antesVenda.has(i.id)) : [];
     catalogo.items = lista; catalogo.at = Date.now();
     saveJsonFile(path.join(DATA_DIR, "catalog.json"), { items: lista, at: catalogo.at });
     store.write("catalog", { items: lista, at: catalogo.at }).catch(() => {});
@@ -1606,8 +1621,174 @@ app.get("/api/catalog", async (req, res) => {
   } else if (Date.now() - catalogo.at > 10 * 60 * 1000) refreshCatalog().catch(() => {});
   const q = String(req.query.q || "").toLowerCase().trim();
   const lim = Math.min(Math.max(parseInt(req.query.limit, 10) || 500, 1), 500);
-  const items = q ? catalogo.items.filter((i) => i.name.toLowerCase().includes(q) || i.id === q) : catalogo.items;
-  res.json({ total: catalogo.items.length, at: catalogo.at, items: items.slice(0, lim) });
+  // padrão: só UGC à venda (os de teste/fora de venda ficam de fora). ?todos=1 mostra tudo.
+  const base = req.query.todos === "1" ? catalogo.items : catalogo.items.filter(aVenda);
+  const items = q ? base.filter((i) => i.name.toLowerCase().includes(q) || i.id === q) : base;
+  res.json({ total: base.length, at: catalogo.at, items: items.slice(0, lim) });
+});
+
+/* ═══════════ LOGS DO GRUPO (registro de auditoria do Roblox) ═══════════
+   Tudo que é feito no grupo: saques/gastos de Robux, troca de cargo, pedidos
+   aceitos/recusados, expulsões, itens criados/configurados, mural etc.
+   Lido com o cookie do dono (a mesma conexão das vendas) a cada 2 min. */
+const AUDIT_URL = `https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/audit-log?limit=100&sortOrder=Desc`;
+const auditoria = { items: [], at: 0, erro: null, fonte: null, rodando: false, pronto: false };
+const AUDIT_MAX = 1000;
+const nomeTipo = (t) => String(t || "").replace(/[\s_-]/g, "").toLowerCase();
+const dv = (d, ...ks) => { for (const k of ks) if (d && d[k] != null && d[k] !== "") return d[k]; return null; };
+/** traduz uma entrada do Roblox: { emoji, cat, titulo, texto } */
+function descreverAudit(tipo, d) {
+  const t = nomeTipo(tipo);
+  const alvo = dv(d, "TargetName", "TargetUserName", "UserName") || (dv(d, "TargetId") ? "#" + dv(d, "TargetId") : "");
+  const item = dv(d, "AssetName", "ItemName", "TargetName") || (dv(d, "AssetId") ? "#" + dv(d, "AssetId") : "");
+  const valor = dv(d, "Amount");
+  const moeda = valor != null ? (String(dv(d, "CurrencyType") || "").match(/1|robux/i) || !dv(d, "CurrencyType") ? "R$ " : "") + Number(valor).toLocaleString("pt-BR") : "";
+  if (t.includes("payout")) return { emoji: "💸", cat: "dinheiro", titulo: "Saque / pagamento", texto: [moeda, alvo && "para " + alvo, dv(d, "ItemDescription")].filter(Boolean).join(" • ") };
+  if (t === "spendgroupfunds") {
+    const desc = String(dv(d, "ItemDescription") || "");
+    const saque = /payout|pagamento|saque/i.test(desc);
+    // "one-time payout of Robux from group funds to Fulano" → "R$ 168 para Fulano"
+    const para = (desc.match(/\bto\s+(\S+)\s*$/i) || [])[1];
+    return { emoji: saque ? "💸" : "🧾", cat: "dinheiro", titulo: saque ? "Saque / pagamento" : "Gasto de Robux do grupo", texto: saque && para ? `${moeda} para ${para}` : [moeda, desc].filter(Boolean).join(" • ") };
+  }
+  if (t === "adjustcurrencyamounts") return { emoji: "💱", cat: "dinheiro", titulo: "Ajuste de saldo", texto: moeda };
+  if (t === "assignrole" || t === "unassignrole") return { emoji: "🎖️", cat: "cargos", titulo: t === "assignrole" ? "Deu cargo" : "Tirou cargo", texto: `${dv(d, "RoleSetName", "NewRoleSetName", "RoleName") || "?"} ${t === "assignrole" ? "→" : "de"} ${alvo || "?"}` };
+  if (t === "buyad" || t === "buyclan") return { emoji: "🧾", cat: "dinheiro", titulo: t === "buyad" ? "Comprou anúncio" : "Comprou clã", texto: [moeda, dv(d, "AdName")].filter(Boolean).join(" • ") };
+  if (t === "changename" || t === "changedescription") return { emoji: "✏️", cat: "grupo", titulo: t === "changename" ? "Mudou o nome do grupo" : "Mudou a descrição", texto: String(dv(d, "NewName", "NewDescription") || "").slice(0, 150) };
+  if (t === "changerank") return { emoji: "🎖️", cat: "cargos", titulo: "Mudou o cargo", texto: `${alvo}: ${dv(d, "OldRoleSetName") || "?"} → ${dv(d, "NewRoleSetName") || "?"}` };
+  if (t.startsWith("updateroleset") || t.includes("roleset") || t.includes("role")) return { emoji: "🛠️", cat: "cargos", titulo: "Editou cargo", texto: [dv(d, "RoleSetName", "NewRoleSetName", "Name"), dv(d, "OldRank") != null ? `rank ${dv(d, "OldRank")} → ${dv(d, "NewRank")}` : ""].filter(Boolean).join(" • ") };
+  if (t === "acceptjoinrequest") return { emoji: "✅", cat: "membros", titulo: "Aceitou pedido de entrada", texto: alvo };
+  if (t === "declinejoinrequest") return { emoji: "⛔", cat: "membros", titulo: "Recusou pedido de entrada", texto: alvo };
+  if (t === "removemember") return { emoji: "🚪", cat: "membros", titulo: "Expulsou do grupo", texto: alvo };
+  if (t === "banmember" || t.includes("ban")) return { emoji: "🔨", cat: "membros", titulo: t.includes("unban") ? "Desbaniu" : "Baniu do grupo", texto: alvo };
+  if (t === "poststatus" || t.includes("shout")) return { emoji: "📢", cat: "grupo", titulo: "Mensagem no mural", texto: String(dv(d, "Text") || "(apagou o mural)").slice(0, 200) };
+  if (t === "deletepost") return { emoji: "🗑️", cat: "grupo", titulo: "Apagou post do mural", texto: [alvo, String(dv(d, "PostDesc") || "").slice(0, 120)].filter(Boolean).join(" • ") };
+  if (t.startsWith("create") && (t.includes("item") || t.includes("asset"))) return { emoji: "🆕", cat: "itens", titulo: "Criou item", texto: item };
+  if (t.includes("item") || t.includes("asset")) return { emoji: "⚙️", cat: "itens", titulo: "Configurou item", texto: item };
+  if (t.includes("owner") || t === "claim" || t === "abandon") return { emoji: "👑", cat: "grupo", titulo: "Dono do grupo", texto: alvo || tipo };
+  if (t === "rename" || t.includes("description") || t.includes("icon")) return { emoji: "✏️", cat: "grupo", titulo: "Editou o grupo", texto: String(dv(d, "NewName", "NewDescription") || tipo).slice(0, 150) };
+  if (t === "lock" || t === "unlock") return { emoji: t === "lock" ? "🔒" : "🔓", cat: "grupo", titulo: t === "lock" ? "Trancou o grupo" : "Destrancou o grupo", texto: "" };
+  if (t.includes("ally") || t.includes("enemy")) return { emoji: "🤝", cat: "grupo", titulo: tipo, texto: dv(d, "TargetGroupName") || "" };
+  if (t.includes("game") || t.includes("place") || t.includes("badge") || t.includes("product") || t.includes("pass")) return { emoji: "🎮", cat: "itens", titulo: tipo, texto: item };
+  // tipo desconhecido: mostra o que der
+  const resto = Object.entries(d || {}).filter(([, v]) => v != null && typeof v !== "object").slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(" • ");
+  return { emoji: "📝", cat: "outros", titulo: tipo || "Ação", texto: resto.slice(0, 200) };
+}
+function compactAudit(e) {
+  const u = (e.actor && e.actor.user) || {};
+  const role = (e.actor && e.actor.role) || {};
+  const d = e.description || {};
+  const info = descreverAudit(e.actionType, d);
+  return {
+    key: [e.created, nomeTipo(e.actionType), u.userId, JSON.stringify(d)].join("|"),
+    created: e.created, tipo: e.actionType,
+    ator: { id: u.userId || null, nome: u.username || u.displayName || "?", cargo: role.name || null },
+    alvoId: dv(d, "TargetId") || null, assetId: dv(d, "AssetId") || null,
+    ...info,
+  };
+}
+async function refreshAudit() {
+  if (auditoria.rodando) return;
+  auditoria.rodando = true;
+  try {
+    if (!auditoria.pronto) {
+      const salvo = await store.read("groupAudit", null);
+      if (salvo && Array.isArray(salvo.items)) { auditoria.items = salvo.items; auditoria.at = salvo.at || 0; }
+      auditoria.pronto = true;
+    }
+    let lista = null;
+    if (COOKIE_RAW) {
+      try {
+        const r = await economyFetch(AUDIT_URL);
+        const d = await readJson(r);
+        if (r.ok && Array.isArray(d.data)) { lista = d.data; auditoria.fonte = "cookie"; }
+        else auditoria.erro = r.status === 403 ? "A conta do cookie não tem permissão de ver o registro de auditoria do grupo." : `Roblox respondeu ${r.status}.`;
+      } catch (e) { auditoria.erro = e.code === "NO_COOKIE" ? "Sem ROBLOX_COOKIE no servidor." : e.message; }
+    } else auditoria.erro = "Sem ROBLOX_COOKIE no servidor.";
+    if (!lista && API_KEYS.length) {
+      // reserva: mesma rota pela API legada com chave (só funciona se a chave tiver a permissão)
+      const g = await cloudGet(`/legacy-groups/v1/groups/${encodeURIComponent(GROUP_ID)}/audit-log?limit=100&sortOrder=Desc`);
+      if (g.ok && g.data && Array.isArray(g.data.data)) { lista = g.data.data; auditoria.fonte = "chave"; }
+    }
+    if (!lista) return;
+    auditoria.erro = null;
+    const vistos = new Set(auditoria.items.map((x) => x.key));
+    const primeira = !auditoria.items.length; // 1ª leitura: só guarda, não anuncia o histórico inteiro
+    const novos = lista.map(compactAudit).filter((x) => !vistos.has(x.key));
+    if (novos.length) {
+      auditoria.items = [...novos, ...auditoria.items]
+        .sort((a, b) => String(b.created).localeCompare(String(a.created)))
+        .slice(0, AUDIT_MAX);
+    }
+    auditoria.at = Date.now();
+    await store.write("groupAudit", { items: auditoria.items, at: auditoria.at });
+    if (!primeira && novos.length) {
+      const recentes = novos.filter((x) => Date.now() - new Date(x.created).getTime() < 6 * 3600 * 1000).reverse().slice(-10);
+      for (const x of recentes) {
+        logEvent("grupo", `${x.titulo}: ${x.texto}`.slice(0, 200), { ator: x.ator.nome });
+        if (global.__btdNotifyAudit) { try { await global.__btdNotifyAudit(x); } catch {} }
+      }
+      L.info("logs do grupo: novidades", { n: novos.length });
+    }
+  } catch (e) {
+    L.warn("logs do grupo falharam", { err: e && e.message });
+  } finally { auditoria.rodando = false; }
+}
+// saques do mês (resumo oficial do Roblox)
+async function saquesDoMes() {
+  // (o cache espalha objetos: devolve { valor } e não um número solto)
+  const o = await cached("saquesMes", 10 * 60 * 1000, async () => {
+    if (!COOKIE_RAW) return { valor: null };
+    const r = await economyFetch(`https://economy.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/revenue/summary/Month`);
+    if (!r.ok) return { valor: null };
+    const d = await readJson(r);
+    return { valor: d && d.groupPayouts != null ? Math.abs(Number(d.groupPayouts) || 0) : null };
+  }).catch(() => ({ valor: null }));
+  return o.valor;
+}
+// GET /api/audit?cat=dinheiro|cargos|membros|itens|grupo|outros&q=&limit=
+app.get("/api/audit", async (req, res) => {
+  try {
+    if (!auditoria.pronto || Date.now() - auditoria.at > 2 * 60 * 1000) await refreshAudit();
+    const cat = String(req.query.cat || "").toLowerCase();
+    const q = String(req.query.q || "").toLowerCase().trim();
+    const lim = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), AUDIT_MAX);
+    let items = auditoria.items;
+    if (cat) items = items.filter((x) => x.cat === cat);
+    if (q) items = items.filter((x) => (x.ator.nome + " " + x.titulo + " " + x.texto).toLowerCase().includes(q));
+    const porCat = {};
+    for (const x of auditoria.items) porCat[x.cat] = (porCat[x.cat] || 0) + 1;
+    res.json({ total: auditoria.items.length, at: auditoria.at, erro: auditoria.erro, fonte: auditoria.fonte, porCat, saquesMes: await saquesDoMes(), items: items.slice(0, lim) });
+  } catch (e) {
+    L.warn("audit falhou", { err: e && e.message });
+    res.status(500).json({ error: "Falha interna." });
+  }
+});
+// GET /api/keys — o que cada chave do Open Cloud consegue fazer (nunca devolve a chave)
+app.get("/api/keys", async (req, res) => {
+  try {
+    const out = await cached("apiKeysCheck", 10 * 60 * 1000, async () => {
+      const gid = encodeURIComponent(GROUP_ID);
+      const testes = [
+        ["Dados do grupo (groups: read)", `/cloud/v2/groups/${gid}`],
+        ["Pedidos de entrada (groups: read)", `/cloud/v2/groups/${gid}/join-requests?maxPageSize=1`],
+        ["Cargos (groups: read)", `/cloud/v2/groups/${gid}/roles?maxPageSize=1`],
+        ["Fórum do grupo (group-forums: read)", `/cloud/v2/groups/${gid}/forum-categories?maxPageSize=1`],
+      ];
+      const chaves = [];
+      for (const k of API_KEYS) {
+        const res2 = [];
+        for (const [nome, p] of testes) {
+          let st = 0;
+          try { st = (await fetch("https://apis.roblox.com" + p, { headers: { "x-api-key": k.key }, signal: AbortSignal.timeout(12000) })).status; } catch {}
+          res2.push({ nome, ok: st >= 200 && st < 300, status: st, msg: st >= 200 && st < 300 ? "liberado" : st === 401 ? "chave inválida/expirada" : st === 403 ? "sem essa permissão" : st === 429 ? "Roblox limitou, tente depois" : st ? "erro " + st : "sem resposta" });
+        }
+        chaves.push({ nome: k.name, testes: res2 });
+      }
+      return { chaves, cookie: !!COOKIE_RAW, at: Date.now() };
+    });
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: "Falha interna." }); }
 });
 
 // Histórico de um comprador (nome ou ID) em todo o arquivo de vendas (até 90 dias)
@@ -1947,6 +2128,8 @@ app.listen(PORT, () => {
         port: PORT,
         token: process.env.DISCORD_TOKEN,
         channelId: process.env.DISCORD_CHANNEL_ID,
+        // canal separado para os logs do grupo (opcional; sem ele vai no canal principal)
+        logsChannelId: process.env.DISCORD_LOGS_CHANNEL_ID || "",
         guildId: process.env.DISCORD_GUILD_ID || "",
         panelPass: PANEL_PASS,
       });
@@ -1984,6 +2167,9 @@ app.listen(PORT, () => {
     refreshCatalog().catch(() => {});
   }, 5000);
   setInterval(() => refreshCatalog().catch(() => {}), 10 * 60 * 1000);
+  // logs do grupo (saques, cargos, pedidos...) a cada 2 min
+  setTimeout(() => refreshAudit().catch(() => {}), 20000);
+  setInterval(() => refreshAudit().catch(() => {}), 2 * 60 * 1000);
   // avisos de venda no WhatsApp (CallMeBot)
   if (WA_PHONE.length && WA_APIKEY.length && COOKIE_RAW) {
     L.info(`WhatsApp: ok (${WA_PHONE.length} número(s))`);

@@ -106,3 +106,6 @@ body.natal footer::after{content:" • 🎄 Boas festas!";color:var(--xmas-gold)
   .status-dot{width:9px;height:9px}
   .main{margin-left:0;width:100%;padding:16px 11px 84px}
 }
+
+/* aba Logs */
+#logCards{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}#logCards .card strong{font-size:24px}#logList a{color:inherit;text-decoration:underline;text-underline-offset:2px}

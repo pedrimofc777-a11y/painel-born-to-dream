@@ -133,6 +133,7 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 <button class="nav" data-tab="vendas">◫ <span>Vendas</span></button>
 <button class="nav" data-tab="membros">♙ <span>Membros</span></button>
 <button class="nav" data-tab="produtos">◆ <span>Produtos</span></button>
+<button class="nav" data-tab="logs">☰ <span>Logs</span></button>
 <button class="nav" data-tab="assistente">✦ <span>Assistente</span></button>
 </nav>
 <div class="sidebar-bottom"><div class="status-dot"></div><div><small>Estado</small><strong id="connection">A ligar...</strong></div></div>
@@ -207,6 +208,16 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 <button data-pdays="1">Hoje</button><button data-pdays="7">7 dias</button><button data-pdays="15">15 dias</button><button data-pdays="30">30 dias</button><button data-pdays="90">90 dias</button>
 <input data-pdate type="date" title="Ver um dia específico"><button data-pgo>Ver dia</button>
 </div><div class="products" id="ranking"></div><p class="msg">Clique num item para ver o histórico completo.</p></article>
+</div>
+
+<div id="view-logs" class="view">
+<article class="panel"><div class="panel-head"><div><h3>📜 Logs do grupo</h3><span id="logSub">—</span></div><button class="fbtn" onclick="loadLogs(true)">Atualizar</button></div>
+<div class="cards" id="logCards"></div>
+<div class="period" id="logCats" style="margin-top:12px"></div>
+<div class="searchbar"><input id="qLog" placeholder="Pesquisar pessoa, cargo, item, valor..." style="flex:1"></div>
+<div id="logList"></div></article>
+<article class="panel" style="margin-top:13px"><div class="panel-head"><div><h3>🔑 Chaves de API</h3><span>o que cada chave consegue ver</span></div><button class="fbtn" onclick="loadKeys()">Testar de novo</button></div>
+<div id="keysBox"><p class="msg">Abra esta aba para testar.</p></div></article>
 </div>
 
 <div id="view-assistente" class="view">
@@ -347,7 +358,51 @@ setInterval(()=>{ if(Date.now()-lastUse>IDLE_MS) goLogin(); },60000);
 async function api(p,o={}){ const h={}; if(o.body) h["Content-Type"]="application/json"; if(Date.now()-lastUse<120000) h["X-Active"]="1";
 const r=await fetch(p,{...o,headers:{...h,...(o.headers||{})}}); if(r.status===401) goLogin(); return r; }
 
-document.querySelectorAll("#nav .nav").forEach(b=>b.onclick=()=>{ document.querySelectorAll("#nav .nav").forEach(x=>x.classList.remove("active")); b.classList.add("active"); document.querySelectorAll(".view").forEach(v=>v.classList.remove("active")); $("view-"+b.dataset.tab).classList.add("active"); window.scrollTo(0,0); const m=document.querySelector(".main"); if(m) m.scrollTo(0,0); loadAnalytics(); });
+document.querySelectorAll("#nav .nav").forEach(b=>b.onclick=()=>{ document.querySelectorAll("#nav .nav").forEach(x=>x.classList.remove("active")); b.classList.add("active"); document.querySelectorAll(".view").forEach(v=>v.classList.remove("active")); $("view-"+b.dataset.tab).classList.add("active"); window.scrollTo(0,0); const m=document.querySelector(".main"); if(m) m.scrollTo(0,0); if(b.dataset.tab==="logs"){ loadLogs(); if(!window._keysOk) loadKeys(); } else loadAnalytics(); });
+/* ── aba Logs: registro de auditoria do grupo ── */
+// escape de HTML global (nomes, cargos e textos vêm do Roblox: nunca entram crus no HTML)
+function escHtml(s){ return String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+let LOG_CAT="", LOGS=[];
+const LOG_CATS=[["","Todos"],["dinheiro","💰 Dinheiro"],["cargos","🎖️ Cargos"],["membros","👥 Membros"],["itens","📦 Itens"],["grupo","🏠 Grupo"],["outros","📝 Outros"]];
+const LOG_COR={dinheiro:"#2ecc71",cargos:"#b07cd8",membros:"#4aa3df",itens:"#ff9a3c",grupo:"#f1c40f",outros:"#95a5a6"};
+function fmtQuando(iso){ try{ return new Date(iso).toLocaleString("pt-BR",{timeZone:"America/Sao_Paulo",day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}); }catch{ return iso; } }
+function renderLogs(){
+  const q=($("qLog").value||"").toLowerCase().trim();
+  const l=LOGS.filter(x=>!q||(x.ator.nome+" "+(x.ator.cargo||"")+" "+x.titulo+" "+x.texto).toLowerCase().includes(q));
+  $("logList").innerHTML=l.length?l.map(x=>`<div style="display:flex;gap:12px;align-items:flex-start;padding:11px 4px;border-bottom:1px solid var(--line)">
+    <div style="font-size:22px;width:30px;text-align:center">${escHtml(x.emoji)}</div>
+    <div style="flex:1;min-width:0"><div><b style="color:${LOG_COR[x.cat]||"#ccc"}">${escHtml(x.titulo)}</b>${x.texto?` — <span>${escHtml(x.texto)}</span>`:""}</div>
+    <div class="msg" style="margin:3px 0 0">por ${x.ator.id?`<a href="https://www.roblox.com/users/${encodeURIComponent(x.ator.id)}/profile" target="_blank" rel="noopener">${escHtml(x.ator.nome)}</a>`:escHtml(x.ator.nome)}${x.ator.cargo?` (${escHtml(x.ator.cargo)})`:""} • ${escHtml(fmtQuando(x.created))} (SP)</div></div></div>`).join("")
+    :`<p class="msg">${q?"Nada encontrado.":"Nenhuma ação registrada"+(LOG_CAT?" desse tipo":"")+" ainda."}</p>`;
+}
+async function loadLogs(force){
+  $("logCats").innerHTML=LOG_CATS.map(([k,n])=>`<button data-lcat="${k}" class="${k===LOG_CAT?"active":""}">${n}</button>`).join("");
+  document.querySelectorAll("[data-lcat]").forEach(b=>b.onclick=()=>{ LOG_CAT=b.dataset.lcat; loadLogs(); });
+  if(!LOGS.length) $("logList").innerHTML='<p class="msg">Carregando...</p>';
+  try{
+    const r=await api("/api/audit?limit=300"+(LOG_CAT?"&cat="+LOG_CAT:"")); const d=await r.json();
+    LOGS=d.items||[];
+    $("logSub").textContent=d.at?`${d.total} registro(s) • atualizado ${fmtQuando(new Date(d.at).toISOString())} • relê a cada 2 min`:"—";
+    const pc=d.porCat||{};
+    $("logCards").innerHTML=[
+      ["💸 Saques no mês", d.saquesMes!=null?"R$ "+Number(d.saquesMes).toLocaleString("pt-BR"):"—"],
+      ["💰 Dinheiro", pc.dinheiro||0],["🎖️ Cargos", pc.cargos||0],["👥 Membros", pc.membros||0],["📦 Itens", pc.itens||0]
+    ].map(([n,v])=>`<div class="card" style="cursor:default"><span>${n}</span><strong>${escHtml(v)}</strong></div>`).join("");
+    if(d.erro&&!LOGS.length){ $("logList").innerHTML=`<p class="msg">⚠️ ${escHtml(d.erro)}</p>`; return; }
+    renderLogs();
+  }catch{ $("logList").innerHTML='<p class="msg">Não consegui carregar os logs. Tente de novo.</p>'; }
+}
+$("qLog").oninput=()=>renderLogs();
+async function loadKeys(){
+  $("keysBox").innerHTML='<p class="msg">Testando as chaves no Roblox...</p>';
+  try{
+    const d=await (await api("/api/keys")).json(); window._keysOk=true;
+    if(!d.chaves||!d.chaves.length){ $("keysBox").innerHTML='<p class="msg">Nenhuma chave configurada. Coloque em <b>ROBLOX_API_KEY</b> (e <b>ROBLOX_API_KEY_2</b>, <b>ROBLOX_API_KEY_3</b> se tiver mais) no Render.</p>'; return; }
+    $("keysBox").innerHTML=d.chaves.map(k=>`<div style="margin:8px 0 14px"><b>${escHtml(k.nome)}</b>${k.testes.map(t=>`<div style="display:flex;justify-content:space-between;gap:10px;padding:6px 2px;border-bottom:1px solid var(--line)"><span>${escHtml(t.nome)}</span><span style="color:${t.ok?"#2ecc71":"#e67e22"}">${t.ok?"✅":"❌"} ${escHtml(t.msg)}</span></div>`).join("")}</div>`).join("")
+      +`<p class="msg">Cookie do Roblox (vendas e logs): ${d.cookie?"✅ configurado":"❌ faltando"}</p>`;
+  }catch{ $("keysBox").innerHTML='<p class="msg">Não consegui testar agora.</p>'; }
+}
+setInterval(()=>{ if($("view-logs").classList.contains("active")&&!document.hidden) loadLogs(); },120000);
 function goTab(tab){
 const btn=document.querySelector(`#nav .nav[data-tab="${tab}"]`);
 if(btn) btn.click(); else { document.querySelectorAll(".view").forEach(v=>v.classList.remove("active")); $("view-"+tab).classList.add("active"); }
@@ -435,10 +490,9 @@ $("saleBanner").style.display="block";
 if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch{} }
 if(AC){
 if(AC.state==="suspended") AC.resume();
-clearTimeout(padTimer);
-// a música de Natal deixa as notas já agendadas: sem cortar aqui, ela tocava POR CIMA
-// do apito e da voz (era isso que deixava a voz embolada/esquisita)
-if(songBus){ try{ songBus.disconnect(); }catch{} songBus=null; }
+// música PARA (de verdade) durante o apito + voz; sem isso ela tocava por cima
+// e a voz saía embolada/esquisita
+killMusic();
 const notes=[523.25,659.25,783.99,1046.5];
 notes.forEach((fr,i)=>{
 const o=AC.createOscillator(), g=AC.createGain();
@@ -449,18 +503,21 @@ g.gain.linearRampToValueAtTime(0.14,s+0.02);
 g.gain.linearRampToValueAtTime(0.0,s+0.15);
 o.start(s); o.stop(s+0.17);
 });
-// música só volta depois da voz terminar
-setTimeout(()=>{ if(musicOn) restartPad(); },vozOn?3200:1400);
 }
+const voltaMusica=()=>{ falando=false; clearTimeout(window._vozTimer); if(musicOn) restartPad(); };
 if(vozOn&&"speechSynthesis" in window){ try{
+  falando=true;
   speechSynthesis.cancel(); // não enfileira várias vozes se cair mais de uma venda
-  const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=1; u.pitch=1;
+  const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=0.95; u.pitch=1; u.volume=1;
   const v=speechSynthesis.getVoices().filter(x=>/^pt[-_]BR/i.test(x.lang));
   // a voz padrão do navegador às vezes não é PT-BR (fica com sotaque esquisito): força uma brasileira
   const pref=v.find(x=>/Francisca|Maria|Google português/i.test(x.name))||v.find(x=>x.localService)||v[0];
   if(pref) u.voice=pref;
-  setTimeout(()=>speechSynthesis.speak(u),700); // fala depois do apito, não junto
-}catch{} }
+  u.onend=voltaMusica; u.onerror=voltaMusica;              // música volta quando a voz TERMINA
+  clearTimeout(window._vozTimer); window._vozTimer=setTimeout(voltaMusica,8000); // reserva, se o navegador não avisar o fim
+  setTimeout(()=>speechSynthesis.speak(u),800); // fala depois do apito terminar, não junto
+}catch{ voltaMusica(); } }
+else setTimeout(voltaMusica,1400);
 if("Notification" in window && Notification.permission==="granted"){
 try{ new Notification("💰 VENDA NOVA",{body:`${t.assetName} • ${t.buyerName} (${t.robux})`}); }catch{}
 }
@@ -496,6 +553,12 @@ const XMAS_SONGS=[
 ];
 const NOTE_HZ={"C4":261.63,"D4":293.66,"E4":329.63,"F#4":369.99,"G4":392,"A4":440,"B4":493.88,"C5":523.25,"D5":587.33,"E5":659.25,"F5":698.46,"G5":783.99};
 let songBus=null, songIdx=0;
+/* toda a música passa por UM canal (musicBus). Mutar = desligar esse canal:
+   as notas já agendadas morrem junto. Antes o mudo só "congelava" o áudio e,
+   no próximo clique/apito de venda, a música voltava sozinha. */
+let musicBus=null;
+function musicOut(){ if(!musicBus){ musicBus=AC.createGain(); musicBus.gain.value=1; musicBus.connect(AC.destination); } return musicBus; }
+function killMusic(){ clearTimeout(padTimer); if(musicBus){ try{ musicBus.disconnect(); }catch{} musicBus=null; } songBus=null; }
 function bell(out,f,t,d){
   const o=AC.createOscillator(), o2=AC.createOscillator(), g=AC.createGain();
   o.type="sine"; o.frequency.value=f; o2.type="triangle"; o2.frequency.value=f*2;
@@ -505,7 +568,7 @@ function bell(out,f,t,d){
 function playXmas(){
   if(!musicOn) return;
   if(songBus){ try{ songBus.disconnect(); }catch{} } // corta o que estava agendado (evita sobrepor ao voltar pra aba)
-  songBus=AC.createGain(); songBus.gain.value=0.6; songBus.connect(AC.destination);
+  songBus=AC.createGain(); songBus.gain.value=0.6; songBus.connect(musicOut());
   const s=XMAS_SONGS[songIdx++%XMAS_SONGS.length], beat=60/s.bpm; let t=AC.currentTime+.2;
   for(const [nm,b] of s.n){ const d=b*beat; bell(songBus,NOTE_HZ[nm],t,d); t+=d; }
   padTimer=setTimeout(playXmas,(t-AC.currentTime+4)*1000); // 4 s de respiro e vem a próxima
@@ -514,15 +577,16 @@ function startPad(){
 if(!musicOn) return;
 if(document.body.classList.contains("natal")){ playXmas(); return; }
 let i=0;
-const play=()=>{ if(!musicOn) return; const g=AC.createGain(); g.gain.value=0.0; const f=AC.createBiquadFilter(); f.type="lowpass"; f.frequency.value=700; f.connect(g); g.connect(AC.destination); g.gain.linearRampToValueAtTime(0.012,AC.currentTime+4); g.gain.linearRampToValueAtTime(0.0,AC.currentTime+4.5);
+const play=()=>{ if(!musicOn) return; const g=AC.createGain(); g.gain.value=0.0; const f=AC.createBiquadFilter(); f.type="lowpass"; f.frequency.value=700; f.connect(g); g.connect(musicOut()); g.gain.linearRampToValueAtTime(0.012,AC.currentTime+4); g.gain.linearRampToValueAtTime(0.0,AC.currentTime+4.5);
 TRACKS[trackIdx%TRACKS.length][i%4].forEach(fr=>{ const o=AC.createOscillator(); o.type="sine"; o.frequency.value=fr; o.connect(f); o.start(); o.stop(AC.currentTime+4.6); }); i++; if(i%4===0) trackIdx++; padTimer=setTimeout(play,3800); };
 play();
 }
-function restartPad(){ clearTimeout(padTimer); if(songBus){ try{ songBus.disconnect(); }catch{} songBus=null; } startPad(); }
+let falando=false; // enquanto a voz "Venda nova" fala, a música fica parada
+function restartPad(){ killMusic(); if(!falando) startPad(); }
 // (antes marcava musicOn=true aqui sem tocar nada — e startMusic() via "já ligada" e não tocava)
-function stopMusic(){ musicOn=false; localStorage.setItem("music","0"); clearTimeout(padTimer); $("musicBtn").textContent="🔇"; if(AC) AC.suspend(); }
-function pauseMusic(){ clearTimeout(padTimer); if(AC) AC.suspend(); }
-function resumeMusic(){ if(!musicOn||!AC) return; if(AC.state==="suspended") AC.resume(); restartPad(); }
+function stopMusic(){ musicOn=false; localStorage.setItem("music","0"); killMusic(); $("musicBtn").textContent="🔇"; }
+function pauseMusic(){ killMusic(); }
+function resumeMusic(){ if(!musicOn||!AC||falando) return; if(AC.state==="suspended") AC.resume(); restartPad(); }
 document.addEventListener("visibilitychange",()=>{ if(document.hidden) pauseMusic(); else resumeMusic(); });
 window.addEventListener("blur",()=>pauseMusic());
 window.addEventListener("focus",()=>resumeMusic());
@@ -809,13 +873,13 @@ if(!prof||prof.error){ $("profileBox").innerHTML="<p class='msg err'>Pessoa não
 let cargo="—";
 try{ const s=await (await api("/api/members/search?q="+encodeURIComponent(prof.username))).json(); const f=(s.results||[]).find(x=>String(x.userId)===String(prof.id)); if(f) cargo=f.role; }catch{}
 // bio/nome vêm de QUALQUER conta do Roblox: escapa antes de pôr no HTML (evita XSS no painel)
-const escH=(s)=>String(s??"").replace(/[&<>"']/g,(c)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// (escape: usa o escHtml global)
 const nasc=prof.created?new Date(prof.created).toLocaleDateString("pt-BR"):"—";
 $("profileBox").innerHTML=`<div class="profile">
-<div style="display:flex;gap:12px;align-items:center">${prof.avatar?`<img src="${prof.avatar}" alt="" style="width:72px;height:72px;border-radius:50%;object-fit:cover;background:#222">`:""}<div><b style="font-size:18px">${escH(prof.displayName)}</b> <span style="color:#888">@${escH(prof.username)}</span></div></div>
+<div style="display:flex;gap:12px;align-items:center">${prof.avatar?`<img src="${prof.avatar}" alt="" style="width:72px;height:72px;border-radius:50%;object-fit:cover;background:#222">`:""}<div><b style="font-size:18px">${escHtml(prof.displayName)}</b> <span style="color:#888">@${escHtml(prof.username)}</span></div></div>
 <div class="msg">ID <b>${prof.id}</b> • Cargo: <b>${cargo}</b> • Criada em <b>${nasc}</b>${prof.verified?" • ✔ verificada":""}${prof.banned?" • ⚠ banida":""}</div>
 <div class="msg"><b>${prof.friends??"—"}</b> amigos • <b>${prof.followers??"—"}</b> seguidores • <b>${prof.following??"—"}</b> seguindo</div>
-${prof.bio?`<div class="msg">“${escH(prof.bio.slice(0,300))}”</div>`:""}
+${prof.bio?`<div class="msg">“${escHtml(prof.bio.slice(0,300))}”</div>`:""}
 <div><a href="${prof.profile}" target="_blank" style="color:#ffa04d">Abrir perfil completo →</a></div>
 </div>`;
 }

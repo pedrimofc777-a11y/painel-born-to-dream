@@ -38,6 +38,9 @@ const COMMANDS = [
   { name: "projecao", description: "Previsão de fechamento do mês" },
   { name: "perfil", description: "Perfil de um usuário do Roblox", options: [{ name: "usuario", description: "Nome ou ID", type: 3, required: true }] },
   { name: "natal", description: "Contagem para o Natal e vendas de dezembro 🎄" },
+  { name: "logs", description: "Últimas ações no grupo: saques, cargos, pedidos, itens…", options: [{ name: "tipo", description: "Filtrar por tipo", type: 3, required: false, choices: [
+    { name: "💰 Dinheiro (saques/gastos)", value: "dinheiro" }, { name: "🎖️ Cargos", value: "cargos" }, { name: "👥 Membros", value: "membros" },
+    { name: "📦 Itens", value: "itens" }, { name: "🏠 Grupo", value: "grupo" }, { name: "📝 Outros", value: "outros" }] }] },
   { name: "ips", description: "IPs distintos que acessaram o painel" },
   { name: "ajuda", description: "Lista de comandos" },
 ];
@@ -80,16 +83,52 @@ async function thumb(assetId) {
   } catch { return null; }
 }
 
-function saleEmbed(t, todayCount, img, titulo) {
-  const e = emb(C.vendas, titulo || "💰  VENDA NOVA").setTimestamp(new Date(t.created));
-  e.addFields(
-    { name: "Item", value: t.assetId ? "[" + (t.assetName || "?") + "](https://www.roblox.com/catalog/" + t.assetId + "/x)" : (t.assetName || "?"), inline: true },
-    { name: "Comprador", value: t.buyerId ? "[" + (t.buyerName || "?") + "](https://www.roblox.com/users/" + t.buyerId + "/profile)" : (t.buyerName || "?"), inline: true },
-    { name: "Valor", value: fmtR(t.robux), inline: true },
-    { name: "Horário", value: horaSP(new Date(t.created)) + " (SP)", inline: true }
+const natalAgora = () => { const md = diaSP(Date.now()).slice(5); return md >= "12-01" || md <= "01-06"; };
+function saleEmbed(t, todayCount, img, titulo, todayRobux) {
+  const natal = natalAgora();
+  const cor = natal ? 0x1f9d55 : C.vendas;
+  const ts = Math.floor(new Date(t.created).getTime() / 1000);
+  const itemLink = t.assetId ? "https://www.roblox.com/catalog/" + t.assetId + "/x" : null;
+  const nome = String(t.assetName || "Item").slice(0, 80);
+  const comprador = t.buyerId ? "[" + (t.buyerName || "?") + "](https://www.roblox.com/users/" + t.buyerId + "/profile)" : (t.buyerName || "?");
+  const e = new EmbedBuilder()
+    .setColor(cor)
+    .setAuthor({ name: (titulo ? titulo.replace(/^\S+\s+/, "") : "NOVA VENDA") + (natal ? "  🎄" : "  ✨") })
+    .setTitle((titulo ? titulo.split(/\s+/)[0] : "💸") + "  " + nome)
+    .setTimestamp(new Date(t.created))
+    .setFooter({ text: "Born to Dream" + (natal ? " • Boas festas! 🎁" : " • obrigado pela venda!") });
+  if (itemLink) e.setURL(itemLink);
+  // <t:...> o Discord mostra no fuso de QUEM está lendo — não fica mais "12:36" pra quem está em outro fuso
+  e.setDescription(
+    `## 💎 ${fmtR(t.robux)}\n` +
+    `👤 **Comprador:** ${comprador}\n` +
+    `🕒 **Quando:** <t:${ts}:t> • <t:${ts}:R>`
   );
-  if (todayCount != null) e.addFields({ name: "Vendas hoje", value: fmtN(todayCount) + " vendas", inline: true });
+  if (todayCount != null) {
+    e.addFields(
+      { name: "📊 Vendas hoje", value: "**" + fmtN(todayCount) + "**", inline: true },
+      { name: "💰 Total hoje", value: todayRobux != null ? "**" + fmtR(todayRobux) + "**" : "—", inline: true },
+      { name: "🎯 Ticket médio", value: todayRobux != null && todayCount ? fmtR(todayRobux / todayCount) : "—", inline: true }
+    );
+  }
   if (img) e.setThumbnail(img);
+  return e;
+}
+
+/* log do grupo (saque, cargo, pedido...) — cores por categoria */
+const COR_LOG = { dinheiro: 0x2ecc71, cargos: 0x9b59b6, membros: 0x3498db, itens: 0xff7a00, grupo: 0xf1c40f, outros: 0x95a5a6 };
+const NOME_CAT = { dinheiro: "💰 Dinheiro", cargos: "🎖️ Cargos", membros: "👥 Membros", itens: "📦 Itens", grupo: "🏠 Grupo", outros: "📝 Outros" };
+function auditEmbed(x) {
+  const ts = Math.floor(new Date(x.created).getTime() / 1000);
+  const ator = x.ator && x.ator.id ? `[${x.ator.nome}](https://www.roblox.com/users/${x.ator.id}/profile)` : ((x.ator && x.ator.nome) || "?");
+  const e = new EmbedBuilder()
+    .setColor(COR_LOG[x.cat] || COR_LOG.outros)
+    .setAuthor({ name: "📜 LOG DO GRUPO • " + (NOME_CAT[x.cat] || "Outros") })
+    .setTitle(x.emoji + "  " + x.titulo)
+    .setDescription((x.texto ? "**" + String(x.texto).slice(0, 900) + "**\n\n" : "") + `👤 **Por:** ${ator}${x.ator && x.ator.cargo ? " (" + x.ator.cargo + ")" : ""}\n🕒 **Quando:** <t:${ts}:f> • <t:${ts}:R>`)
+    .setTimestamp(new Date(x.created))
+    .setFooter({ text: "Born to Dream • registro de auditoria" });
+  if (x.assetId) e.setURL("https://www.roblox.com/catalog/" + x.assetId + "/x");
   return e;
 }
 
@@ -268,6 +307,16 @@ module.exports = function startBot(opts) {
   }
   global.__btdNotifyNewItem = notifyNewItem;
 
+  /* log novo do grupo — vai no DISCORD_LOGS_CHANNEL_ID (ou no canal principal) */
+  async function notifyAudit(x) {
+    const alvo = opts.logsChannelId || channelId;
+    if (!alvo || !client || !client.isReady()) return;
+    const ch = await client.channels.fetch(alvo).catch(() => null);
+    if (!ch || !ch.isTextBased()) return;
+    await ch.send({ embeds: [auditEmbed(x)] });
+  }
+  global.__btdNotifyAudit = notifyAudit;
+
   async function poll() {
     try {
       if (!channelId || !client || !client.isReady()) return;
@@ -301,7 +350,7 @@ module.exports = function startBot(opts) {
       delete st.last;
       save(st);
       for (const t of fresh) {
-        await ch.send({ content: "@everyone", embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId))] });
+        await ch.send({ content: "@everyone", embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), null, a.revenueToday)] });
       }
       if (fresh.length) say(fresh.length + " venda(s) avisada(s)");
     } catch (e) { say("poll: " + e.message); }
@@ -360,7 +409,7 @@ module.exports = function startBot(opts) {
           const q = (it.options.getFocused() || "").trim();
           const c = await api("/api/catalog?limit=25&q=" + encodeURIComponent(q), 2500);
           await it.respond((c.items || []).slice(0, 25).map((r) => ({
-            name: (r.name + (r.price != null ? " — R$ " + r.price : "")).slice(0, 100),
+            name: String(r.name).slice(0, 100),
             value: String(r.id).slice(0, 100),
           })));
         } else { await it.respond([]); }
@@ -387,7 +436,7 @@ module.exports = function startBot(opts) {
         const a = await api("/api/analytics?days=1");
         const t = (a.transactions || [])[0];
         if (!t) return void await it.editReply({ embeds: [emb(C.vendas, "💸  Sem vendas", "Ainda não há nenhuma venda registrada.")] });
-        await it.editReply({ embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), "🧾  ÚLTIMA VENDA")] });
+        await it.editReply({ embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), "🧾  ÚLTIMA VENDA", a.revenueToday)] });
 
       } else if (n === "vendas") {
         const d = Math.min(Math.max(it.options.getInteger("dias") || 7, 1), 90);
@@ -601,7 +650,7 @@ module.exports = function startBot(opts) {
           "`/perfil` perfil de um usuário do Roblox • `/natal` contagem pro Natal e vendas de dezembro",
           "",
           "**🌐 Painel**",
-          "`/ips` IPs distintos que entraram • `/membros` membros e dono • `/ajuda` esta lista",
+          "`/logs` saques, cargos e ações no grupo • `/ips` IPs distintos que entraram • `/membros` membros e dono • `/ajuda` esta lista",
         ].join("\n"));
         await it.editReply({ embeds: [e] });
 
@@ -647,7 +696,7 @@ module.exports = function startBot(opts) {
         if (!parados.length) return void await it.editReply({ embeds: [emb(C.acesso, "✅  Todos vendendo", "Todos os " + fmtN((c.items || []).length) + " itens venderam nos últimos 30 dias.")] });
         const e = emb(C.alerta, "😴  ITENS SEM VENDA — 30 DIAS",
           `**${fmtN(parados.length)}** de ${fmtN((c.items || []).length)} itens sem nenhuma venda.\n\n` +
-          parados.slice(0, 20).map((i) => `• [${i.name.slice(0, 60)}](https://www.roblox.com/catalog/${i.id}/x)${i.price != null ? " — " + fmtR(i.price) : ""}`).join("\n"));
+          parados.slice(0, 20).map((i) => `• [${i.name.slice(0, 60)}](https://www.roblox.com/catalog/${i.id}/x)`).join("\n"));
         if (parados.length > 20) e.addFields({ name: "…", value: "e mais " + fmtN(parados.length - 20) + " itens.", inline: false });
         await it.editReply({ embeds: [e] });
 
@@ -725,12 +774,29 @@ module.exports = function startBot(opts) {
         if (!lista.length) return void await it.editReply({ embeds: [emb(C.info, "📦  Itens", busca ? "Nenhum item com **" + busca + "** no nome." : "Catálogo ainda carregando. Tente em 30 segundos.")] });
         const linhas = lista.slice(0, 20).map((r) => {
           const dt = r.created ? brl(diaSP(r.created)) : "—";
-          return "`" + dt + "` [" + r.name.slice(0, 60) + "](https://www.roblox.com/catalog/" + r.id + "/x)" + (r.price != null ? " — " + fmtR(r.price) : "");
+          return "`" + dt + "` [" + r.name.slice(0, 60) + "](https://www.roblox.com/catalog/" + r.id + "/x)";
         });
         const e = emb(C.info, "📦  ITENS DO GRUPO" + (busca ? " — \"" + busca + "\"" : ""),
           "**" + fmtN(lista.length) + "** item(ns)" + (busca ? " encontrados" : " publicados") + " • mais novos primeiro\n\n" + linhas.join("\n"));
         if (lista.length > 20) e.addFields({ name: "…", value: "Mostrando 20 de " + fmtN(lista.length) + ". Use `/itens busca:` ou `/produto` para achar um item.", inline: false });
         if (c.at) e.addFields({ name: "Lista atualizada", value: horaSP(c.at) + " (SP) • atualiza sozinha a cada 10 min", inline: false });
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "logs") {
+        const tipo = it.options.getString("tipo") || "";
+        const a = await api("/api/audit?limit=15" + (tipo ? "&cat=" + encodeURIComponent(tipo) : ""), 60000);
+        const lista = (a && a.items) || [];
+        const e = emb(COR_LOG[tipo] || C.info, "📜  LOGS DO GRUPO" + (tipo ? " — " + NOME_CAT[tipo] : ""));
+        if (!lista.length) {
+          e.setDescription(a && a.erro ? "⚠️ " + a.erro : "Nenhuma ação registrada" + (tipo ? " desse tipo" : "") + " ainda.");
+        } else {
+          e.setDescription(lista.map((x) => {
+            const ts = Math.floor(new Date(x.created).getTime() / 1000);
+            return `${x.emoji} **${x.titulo}**${x.texto ? " — " + String(x.texto).slice(0, 90) : ""}\n└ por **${x.ator.nome}** • <t:${ts}:R>`;
+          }).join("\n").slice(0, 3900));
+        }
+        if (a && a.saquesMes != null) e.addFields({ name: "💸 Saques no mês", value: fmtR(a.saquesMes), inline: true });
+        if (a && a.total) e.addFields({ name: "Registros guardados", value: fmtN(a.total), inline: true });
         await it.editReply({ embeds: [e] });
 
       } else if (n === "ips") {
