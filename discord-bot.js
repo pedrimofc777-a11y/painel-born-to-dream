@@ -76,6 +76,7 @@ const COMMANDS = [
     { name: "💰 Dinheiro (saques/gastos)", value: "dinheiro" }, { name: "🎖️ Cargos", value: "cargos" }, { name: "👥 Membros", value: "membros" },
     { name: "📦 Itens", value: "itens" }, { name: "🏠 Grupo", value: "grupo" }, { name: "📝 Outros", value: "outros" }] }] },
   // só quem pode "Gerenciar servidor" vê (32 = ManageGuild); a resposta só a pessoa vê
+  { name: "zap", description: "Testa o aviso no WhatsApp e mostra o que está acontecendo (só admins)", default_member_permissions: "32" },
   { name: "ips", description: "IPs distintos que acessaram o painel (só admins)", default_member_permissions: "32" },
   { name: "ajuda", description: "Lista de comandos" },
 ];
@@ -228,6 +229,14 @@ module.exports = function startBot(opts) {
   const say = (m) => console.log("[discord-bot] " + m);
   // o bot fala com a API local como qualquer cliente: manda o Bearer (PANEL_PASS).
   // o timeout evita o comando ficar preso em "pensando..." se o Roblox demorar.
+  const apiPost = async (p, timeout = 60000) => {
+    const r = await fetch("http://127.0.0.1:" + port + p, {
+      method: "POST",
+      headers: { "x-bot": "1", "content-type": "application/json", authorization: "Bearer " + (opts.panelPass || process.env.PANEL_PASS || "") },
+      body: "{}", signal: AbortSignal.timeout(timeout),
+    });
+    return r.json();
+  };
   const api1 = async (p, timeout) => {
     const r = await fetch("http://127.0.0.1:" + port + p, {
       headers: { "x-bot": "1", authorization: "Bearer " + (opts.panelPass || process.env.PANEL_PASS || "") },
@@ -499,7 +508,7 @@ module.exports = function startBot(opts) {
     }
     if (!it.isChatInputCommand()) return;
     const n = it.commandName;
-    const SENSIVEL = n === "ips"; // IPs de quem acessou o painel
+    const SENSIVEL = n === "ips" || n === "zap"; // IPs de quem acessou o painel
     try {
       // dados sensíveis: resposta que SÓ quem pediu vê (64 = mensagem efêmera)
       await it.deferReply(SENSIVEL ? { flags: 64 } : undefined);
@@ -774,7 +783,7 @@ module.exports = function startBot(opts) {
           "`/perfil` perfil de um usuário do Roblox • `/natal` contagem pro Natal e vendas de dezembro",
           "",
           "**🌐 Painel**",
-          "`/logs` saques, cargos e ações no grupo • `/ips` IPs distintos que entraram • `/membros` membros e dono • `/ajuda` esta lista",
+          "`/logs` saques, cargos e ações no grupo • `/ips` IPs distintos que entraram • `/zap` testa o WhatsApp • `/membros` membros e dono • `/ajuda` esta lista",
         ].join("\n"));
         await it.editReply({ embeds: [e] });
 
@@ -946,6 +955,22 @@ module.exports = function startBot(opts) {
         }
         if (a && a.saquesMes != null) e.addFields({ name: "💸 Saques no mês", value: fmtR(a.saquesMes), inline: true });
         if (a && a.total) e.addFields({ name: "Registros guardados", value: fmtN(a.total), inline: true });
+        await it.editReply({ embeds: [e] });
+
+      } else if (n === "zap") {
+        const st = await api1("/api/wa/status", 15000);
+        const quando = (x) => x && x.at ? horaSP(new Date(x.at)) + " (SP)" : "nunca";
+        const teste = st.configurado ? await apiPost("/api/wa/test", 60000).catch((e) => ({ ok: false, error: e.message })) : null;
+        const e = emb(teste && teste.ok ? C.acesso : C.erro, "📱  WHATSAPP",
+          !st.configurado ? "❌ **WA_PHONE / WA_APIKEY não estão configurados no Render.**"
+            : teste.ok ? "✅ **Mensagem de teste enviada.** Confira o seu WhatsApp."
+            : "❌ **O teste falhou:** " + String(teste.error || "?").slice(0, 300));
+        e.addFields(
+          { name: "Números / chaves", value: `${st.numeros} / ${st.chaves}`, inline: true },
+          { name: "Leitura de vendas (Roblox)", value: st.ultimaLeitura ? `${st.ultimaLeitura.ok ? "✅" : "⚠️ " + st.ultimaLeitura.status} • ${quando(st.ultimaLeitura)}` : "ainda não leu", inline: true },
+          { name: "Último envio", value: st.ultimoEnvio ? `${st.ultimoEnvio.ok ? "✅" : "❌ " + String(st.ultimoEnvio.erro || "").slice(0, 150)} • ${quando(st.ultimoEnvio)}` : "nenhum desde o último deploy", inline: false },
+          { name: "Vendas avisadas desde o deploy", value: String(st.vendasAvisadas || 0), inline: true },
+        );
         await it.editReply({ embeds: [e] });
 
       } else if (n === "ips") {

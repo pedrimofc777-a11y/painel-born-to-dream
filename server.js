@@ -43,13 +43,17 @@ async function sendWhats(text) {
       const url = `https://api.callmebot.com/whatsapp.php?phone=${WA_PHONE[i]}&text=${encodeURIComponent(text.slice(0, 900))}&apikey=${apikey}`;
       const r = await fetch(url);
       const body = await r.text().catch(() => "");
-      if (r.ok && !/error|not authorized|not allowed/i.test(body.slice(0, 200))) { ok++; }
-      else { err = body.slice(0, 120) || ("http-" + r.status); console.log("[whats] erro", WA_PHONE[i], err); }
-    } catch (e) { err = e.message; console.log("[whats] falha", e.message); }
-    await new Promise((rr) => setTimeout(rr, 6000));
+      const limpo = body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      if (r.ok && !/error|not authorized|not allowed|invalid|blocked|limit/i.test(limpo.slice(0, 300))) { ok++; }
+      else { err = (limpo.slice(0, 160) || ("http-" + r.status)); L.warn("whats: CallMeBot recusou", { numero: "…" + WA_PHONE[i].slice(-4), status: r.status, resposta: err }); }
+    } catch (e) { err = e.message; L.warn("whats: falha de rede", { err: e.message }); }
+    if (i < WA_PHONE.length - 1) await new Promise((rr) => setTimeout(rr, 6000));
   }
+  waStatus.ultimoEnvio = { at: Date.now(), ok: !!ok, erro: ok ? null : err };
   return ok ? { ok: true } : { ok: false, error: err };
 }
+/* diagnóstico do WhatsApp: cada etapa fica registrada (antes falhava calado) */
+const waStatus = { ultimaLeitura: null, ultimoEnvio: null, vendasAvisadas: 0 };
 /* ── textos do WhatsApp (formatação do próprio WhatsApp: *negrito* _itálico_) ── */
 const WA_LINHA = "━━━━━━━━━━━━━━━";
 const fmtBR = (n) => Number(n || 0).toLocaleString("pt-BR");
@@ -141,7 +145,9 @@ async function waPoll() {
     const url = `https://economy.roblox.com/v2/groups/${encodeURIComponent(GROUP_ID)}/transactions?transactionType=Sale&limit=10`;
     const r = await economyFetch(url);
     const d = await readJson(r);
-    if (!r.ok || !Array.isArray(d.data) || !d.data.length) return;
+    waStatus.ultimaLeitura = { at: Date.now(), ok: r.ok, status: r.status };
+    if (!r.ok) { if (r.status !== 429) L.warn("whats: Roblox não entregou as vendas", { status: r.status }); return; }
+    if (!Array.isArray(d.data) || !d.data.length) return;
     /* o Roblox devolve id 0 em todas as vendas de grupo: comparar por t.id travava
        o aviso pra sempre. Usa txKey (o `created`). Valor antigo ("0") conta como 1ª leitura. */
     let lastSeen = await store.read("lastSaleId", null);
@@ -156,6 +162,7 @@ async function waPoll() {
     for (const t of newOnes.slice(-3)) {
       const a = getAsset(t);
       const s = await sendWhats(waVendaTexto(t, d.data));
+      if (s.ok) waStatus.vendasAvisadas++;
       L.info("whats venda", { item: a.name, ok: s.ok, err: s.error });
       await new Promise((rr) => setTimeout(rr, 5000));
     }
@@ -1860,6 +1867,18 @@ app.get("/api/audit", async (req, res) => {
   }
 });
 // GET /api/keys — o que cada chave do Open Cloud consegue fazer (nunca devolve a chave)
+/* WhatsApp: estado de cada etapa + mensagem de teste (usado pelo /zap do bot) */
+app.get("/api/wa/status", (_req, res) => {
+  res.json({ configurado: !!(WA_PHONE.length && WA_APIKEY.length), numeros: WA_PHONE.length, chaves: WA_APIKEY.length, cookie: !!COOKIE_RAW, ...waStatus });
+});
+let waTesteEm = 0;
+app.post("/api/wa/test", async (_req, res) => {
+  if (!WA_PHONE.length || !WA_APIKEY.length) return res.json({ ok: false, error: "WA_PHONE / WA_APIKEY não configurados no Render." });
+  if (Date.now() - waTesteEm < 60000) return res.json({ ok: false, error: "Espere 1 minuto entre testes (limite do CallMeBot)." });
+  waTesteEm = Date.now();
+  const s = await sendWhats("✅ Teste do painel Born to Dream: o WhatsApp está funcionando.");
+  res.json(s);
+});
 app.get("/api/keys", async (req, res) => {
   try {
     const out = await cached("apiKeysCheck", 10 * 60 * 1000, async () => {
