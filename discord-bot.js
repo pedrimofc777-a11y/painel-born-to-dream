@@ -12,8 +12,10 @@ function comGrafico(e, spec, textoReserva) {
   let png = null;
   try { png = card ? card.renderCard(spec) : null; } catch { png = null; }
   if (png) {
-    e.setImage("attachment://grafico.png");
-    return { embeds: [e], files: [new AttachmentBuilder(png, { name: "grafico.png" })] };
+    // nome único por imagem: o Discord nunca mostra uma versão antiga em cache
+    const nome = `grafico-${Date.now()}.png`;
+    e.setImage("attachment://" + nome).setTimestamp(new Date());
+    return { embeds: [e], files: [new AttachmentBuilder(png, { name: nome })] };
   }
   if (textoReserva) e.setDescription(((e.data && e.data.description ? e.data.description + "\n\n" : "") + textoReserva).slice(0, 3900));
   return { embeds: [e] };
@@ -25,8 +27,8 @@ function cartaoPendente(p) {
   const total = p.pendingRobux ?? p.totalPending ?? 0;
   return {
     title: "Robux a cair", subtitle: "pendentes por data de liberação",
-    big: "R$ " + Number(total || 0).toLocaleString("pt-BR"), bigLabel: "total pendente",
-    stats: [["Próximo", p.proximo ? b(p.proximo.date) : "—"], ["Valor", p.proximo ? "R$ " + Number(p.proximo.robux || 0).toLocaleString("pt-BR") : "—"], ["Em", p.proximo && p.proximo.emDias != null ? p.proximo.emDias + " dias" : "—"]],
+    big: Math.round(Number(total || 0)).toLocaleString("pt-BR") + " Robux", bigLabel: "total que ainda vai cair na conta",
+    stats: [["Próximo", p.proximo ? b(p.proximo.date) : "—", "dia da próxima liberação"], ["Valor", p.proximo ? Math.round(Number(p.proximo.robux || 0)).toLocaleString("pt-BR") + " Robux" : "—", "quanto cai nesse dia"], ["Em", p.proximo && p.proximo.emDias != null ? p.proximo.emDias + " dias" : "—", "quanto falta"]],
     chart: { type: "bars", labels: fut.map((u) => b(u.date)), values: fut.map((u) => u.robux), highlight: 0 }, tag: "pendentes",
   };
 }
@@ -80,7 +82,8 @@ const COMMANDS = [
 /* ═══════════ visual: todo comando sai num embed padronizado ═══════════ */
 const C = { vendas: 0xff7a00, acesso: 0x3ba55d, info: 0x5865f2, alerta: 0xf1c40f, erro: 0xe74c3c, meta: 0x9b59b6 };
 const fmtN = (n) => Number(n || 0).toLocaleString("pt-BR");
-const fmtR = (n) => "R$ " + fmtN(Math.round(Number(n || 0) * 100) / 100);
+// valores do grupo são Robux: inteiro + "Robux" (sem "R$" e sem centavos)
+const fmtR = (n) => fmtN(Math.round(Number(n || 0))) + " Robux";
 const horaSP = (d) => new Date(d == null ? Date.now() : d).toLocaleTimeString("pt-BR", { timeZone: SP, hour: "2-digit", minute: "2-digit" });
 const emb = (cor, titulo, desc) => {
   const e = new EmbedBuilder().setColor(cor).setTitle(titulo).setFooter({ text: "Born to Dream • " + horaSP() });
@@ -201,7 +204,7 @@ function relatorioEmbed(d) {
   const dv = (d.sales || 0) - (d.prevSales || 0);
   const dr = (d.robux || 0) - (d.prevRobux || 0);
   e.addFields(
-    { name: "Dia anterior (" + brl(d.prevDate) + ")", value: `${fmtN(d.prevSales)} vendas • ${fmtR(d.prevRobux)}\n${seta(dv)} ${dv >= 0 ? "+" : ""}${fmtN(dv)} vendas\n${seta(dr)} R$ ${dr >= 0 ? "+" : ""}${fmtN(dr)}`, inline: true },
+    { name: "Dia anterior (" + brl(d.prevDate) + ")", value: `${fmtN(d.prevSales)} vendas • ${fmtR(d.prevRobux)}\n${seta(dv)} ${dv >= 0 ? "+" : ""}${fmtN(dv)} vendas\n${seta(dr)} ${dr >= 0 ? "+" : ""}${fmtR(dr)}`, inline: true },
     { name: "🕐 Melhor horário", value: d.melhorHora >= 0 ? String(d.melhorHora).padStart(2, "0") + "h" : "—", inline: true }
   );
   if (d.top && d.top.length) {
@@ -223,12 +226,28 @@ module.exports = function startBot(opts) {
   const say = (m) => console.log("[discord-bot] " + m);
   // o bot fala com a API local como qualquer cliente: manda o Bearer (PANEL_PASS).
   // o timeout evita o comando ficar preso em "pensando..." se o Roblox demorar.
-  const api = async (p, timeout = 30000) => {
+  const api1 = async (p, timeout) => {
     const r = await fetch("http://127.0.0.1:" + port + p, {
       headers: { "x-bot": "1", authorization: "Bearer " + (opts.panelPass || process.env.PANEL_PASS || "") },
       signal: AbortSignal.timeout(timeout),
     });
     return r.json();
+  };
+  /* dados SEMPRE atualizados: se o servidor devolveu a cópia guardada
+     ("stale") enquanto busca a nova no Roblox, espera a leitura nova
+     (até ~45 s) antes de montar a resposta/imagem. */
+  const api = async (p, timeout = 30000) => {
+    let d = await api1(p, timeout);
+    let bom = d && !d.error ? d : null; // melhor resposta válida até agora
+    const fim = Date.now() + 45000;
+    while (d && (d.stale || d.error) && !d.partial && Date.now() < fim) {
+      // respeita o limite de pedidos do servidor (retryAfter vem em segundos)
+      const espera = d.error && d.retryAfter ? Math.min(15, Number(d.retryAfter) || 5) * 1000 : 5000;
+      await new Promise((r) => setTimeout(r, espera));
+      try { d = await api1(p, timeout); } catch { break; }
+      if (d && !d.error) bom = d;
+    }
+    return d && !d.error ? d : bom || d;
   };
 
   let client = null;
@@ -372,7 +391,7 @@ module.exports = function startBot(opts) {
       if (!channelId || !client || !client.isReady()) return;
       const ch = await client.channels.fetch(channelId).catch(() => null);
       if (!ch || !ch.isTextBased()) return;
-      const a = await api("/api/analytics?days=1");
+      const a = await api1("/api/analytics?days=1", 30000); // aviso de venda: sem esperar
       if (!a || !a.transactions || !a.transactions.length) return;
       const st = load();
       // lista de ids ja vistos (migra do formato antigo "last")
@@ -418,7 +437,7 @@ module.exports = function startBot(opts) {
           return comGrafico(relatorioEmbed(d), {
             title: "Relatório diário", subtitle: brl(d.date) + " • vendas por hora (SP)",
             big: fmtR(d.robux), bigLabel: fmtN(d.sales) + " vendas no dia",
-            stats: [["Ticket médio", fmtR(d.ticket)], ["Compradores", fmtN(d.compradores)], ["x dia anterior", (dr >= 0 ? "+" : "") + fmtR(dr)]],
+            stats: [["Ticket médio", fmtR(d.ticket), "média por venda"], ["Compradores", fmtN(d.compradores), "pessoas diferentes"], ["x dia anterior", (dr >= 0 ? "+" : "") + fmtR(dr), "diferença p/ ontem"]],
             chart: { type: "bars", labels: (d.horas || []).map((_, i) => String(i).padStart(2, "0") + "h"), values: d.horas || [] }, tag: "relatório",
             date: brl(d.date) + "/" + String(d.date).slice(0, 4),
           });
@@ -467,7 +486,7 @@ module.exports = function startBot(opts) {
           /* lista = catálogo INTEIRO do grupo (antes: só o top 10 de vendas de 30 dias,
              por isso item novo não aparecia). O Discord mostra no máximo 25. */
           const q = (it.options.getFocused() || "").trim();
-          const c = await api("/api/catalog?limit=25&q=" + encodeURIComponent(q), 2500);
+          const c = await api1("/api/catalog?limit=25&q=" + encodeURIComponent(q), 2500);
           await it.respond((c.items || []).slice(0, 25).map((r) => ({
             name: String(r.name).slice(0, 100),
             value: String(r.id).slice(0, 100),
@@ -494,7 +513,7 @@ module.exports = function startBot(opts) {
         await it.editReply(comGrafico(e, {
           title: "Vendas de hoje", subtitle: brl(diaSP(Date.now())) + " • por hora (SP)",
           big: fmtR(a.revenueToday), bigLabel: fmtN(a.todayCount) + " vendas hoje",
-          stats: [["Ticket médio", a.ticketMedio ? fmtR(a.ticketMedio) : "—"], ["Última venda", t ? horaSP(new Date(t.created)) : "—"]],
+          stats: [["Ticket médio", a.ticketMedio ? fmtR(a.ticketMedio) : "—", "total ÷ nº de vendas"], ["Última venda", t ? horaSP(new Date(t.created)) : "—", "horário (Brasília)"]],
           chart: { type: "bars", labels: hh.map((h) => h.label), values: hh.map((h) => h.robux) }, tag: "hoje",
         }));
 
@@ -519,7 +538,7 @@ module.exports = function startBot(opts) {
         await it.editReply(comGrafico(e, {
           title: "Vendas", subtitle: `últimos ${d} dia${d > 1 ? "s" : ""}`,
           big: fmtR(a.salesTotalRobux), bigLabel: fmtN(a.sales) + " vendas no período",
-          stats: [["Ticket médio", a.ticketMedio ? fmtR(a.ticketMedio) : "—"], ["Por dia", fmtR(a.days ? a.salesTotalRobux / a.days : 0)]],
+          stats: [["Ticket médio", a.ticketMedio ? fmtR(a.ticketMedio) : "—", "total ÷ nº de vendas"], ["Por dia", fmtR(a.days ? a.salesTotalRobux / a.days : 0), "média de cada dia"]],
           chart: { type: "bars", labels: dv.map((x) => x.label), values: dv.map((x) => x.robux) }, tag: "vendas",
         }));
 
@@ -610,7 +629,7 @@ module.exports = function startBot(opts) {
         await it.editReply(comGrafico(e, {
           title: "Metas", subtitle: `últimos ${periodo} dias`,
           big: fmtR(atual), bigLabel: fmtN(a.sales) + " vendas no período",
-          stats: [["Batidas", `${metas.filter((m) => atual >= m).length}/${metas.length}`], [falta ? "Falta p/ próxima" : "Próxima", falta ? fmtR(falta - atual) : "todas ✓"]],
+          stats: [["Batidas", `${metas.filter((m) => atual >= m).length}/${metas.length}`], [falta ? "Falta p/ próxima" : "Próxima", falta ? fmtR(falta - atual) : "todas ✓", "pra bater a próxima meta"]],
           chart: { type: "rows", rows: metas.slice(0, 8).map((m) => ({ label: "Meta " + fmtR(m), value: Math.min(atual, m), max: m, done: atual >= m, text: Math.min(100, Math.round((m > 0 ? atual / m : 0) * 100)) + "%" })) }, tag: "metas",
         }, linhas));
 
@@ -627,7 +646,7 @@ module.exports = function startBot(opts) {
         await it.editReply(comGrafico(e, {
           title: "Evolução", subtitle: "últimos 14 dias • robux por dia",
           big: fmtR(total), bigLabel: "total no período",
-          stats: [["Média por dia", fmtR(total / dias.length)], ["Melhor dia", melhorDia ? melhorDia.label : "—"]],
+          stats: [["Média por dia", fmtR(total / dias.length), "total ÷ dias"], ["Melhor dia", melhorDia ? melhorDia.label : "—", "dia que mais vendeu"]],
           chart: { type: "bars", labels: dias.map((x) => x.label), values: dias.map((x) => x.robux) }, tag: "evolução",
         }, textoEvo));
 
@@ -657,7 +676,7 @@ module.exports = function startBot(opts) {
         await it.editReply(comGrafico(e, {
           title: "Melhores horários", subtitle: "últimos 30 dias • horário de SP",
           big: String(melhor.i).padStart(2, "0") + "h", bigLabel: "horário de pico",
-          stats: [["Vendas no pico", fmtN(melhor.n)], ["Robux no pico", fmtR(melhor.r)], ["Total 30d", fmtR(horas.reduce((s, h) => s + h.r, 0))]],
+          stats: [["Vendas no pico", fmtN(melhor.n), "nesse horário, 30 dias"], ["Robux no pico", fmtR(melhor.r), "nesse horário, 30 dias"], ["Total 30d", fmtR(horas.reduce((s, h) => s + h.r, 0)), "todas as horas"]],
           chart: { type: "bars", labels: horas.map((_, i) => String(i).padStart(2, "0") + "h"), values: horas.map((h) => h.r) }, tag: "horários",
         }, textoHoras));
 
@@ -770,7 +789,7 @@ module.exports = function startBot(opts) {
           title: n === "semana" ? "Esta semana x passada" : `Últimos ${N} dias x anteriores`,
           subtitle: `${brl(agora[0].date)}–${brl(agora[agora.length - 1].date)} contra ${brl(antes[0].date)}–${brl(antes[antes.length - 1].date)}`,
           big: (dif >= 0 ? "+" : "") + fmtR(dif), bigLabel: pct != null ? `${pct >= 0 ? "+" : ""}${pct}% de diferença` : "diferença",
-          stats: [["Média agora", fmtR(s2 / N) + "/dia"], ["Média antes", fmtR(s1 / N) + "/dia"]],
+          stats: [["Média agora", fmtR(s2 / N), `por dia, últimos ${N} dias`], ["Média antes", fmtR(s1 / N), `por dia, ${N} dias antes`]],
           chart: { type: "compare", a: { label: "Agora", value: s2 }, b: { label: "Antes", value: s1 } }, tag: "comparação",
         }));
 
@@ -834,7 +853,7 @@ module.exports = function startBot(opts) {
         const noMes = new Date(Date.UTC(yy, mm, 0)).getUTCDate();
         const media = a.salesTotalRobux / dd;
         const e = emb(C.meta, "🔮  PROJEÇÃO DO MÊS")
-          .setDescription(`No ritmo atual o mês fecha em **${fmtR(media * noMes)}**.`)
+          .setDescription(`No ritmo atual o mês fecha em **${fmtR(media * noMes)}**.\n-# Conta: média por dia (${fmtR(media)}) × ${noMes} dias do mês.`)
           .addFields(
             { name: "Até agora", value: `${fmtR(a.salesTotalRobux)} em ${dd} dia(s)`, inline: true },
             { name: "Média por dia", value: fmtR(media), inline: true },
@@ -850,8 +869,8 @@ module.exports = function startBot(opts) {
         }
         await it.editReply(comGrafico(e, {
           title: "Projeção do mês", subtitle: `${dd} de ${noMes} dias • robux por dia`,
-          big: fmtR(media * noMes), bigLabel: "previsão de fechamento",
-          stats: [["Até agora", fmtR(a.salesTotalRobux)], ["Média/dia", fmtR(media)], ["Faltam", `${noMes - dd} dias`]],
+          big: fmtR(media * noMes), bigLabel: `previsão do mês = média/dia × ${noMes} dias`,
+          stats: [["Até agora", fmtR(a.salesTotalRobux), `vendido de 1º até dia ${dd}`], ["Média/dia", fmtR(media), `até agora ÷ ${dd} dias`], ["Faltam", `${noMes - dd} dias`, "até o fim do mês"]],
           chart: { type: "bars", labels, values: vals }, tag: "projeção",
         }));
 
@@ -973,7 +992,7 @@ module.exports = function startBot(opts) {
         await it.editReply(comGrafico(e, {
           title: corta2(hit.name || d.name || "Item", 34), subtitle: "últimos 14 dias • robux por dia",
           big: fmtR(d.robux), bigLabel: fmtN(d.vendas) + " vendas em 30 dias",
-          stats: [["Preço", hit.price != null ? fmtR(hit.price) : "—"], ["Ticket", d.vendas ? fmtR(d.robux / d.vendas) : "—"]],
+          stats: [["Preço", hit.price != null ? fmtR(hit.price) : "—", "preço na loja"], ["Ticket", d.vendas ? fmtR(d.robux / d.vendas) : "—", "média que o grupo recebe"]],
           chart: { type: "bars", labels: ult.map((x) => brl(x.k)), values: ult.map((x) => x.robux) }, tag: "produto",
         }));
       }

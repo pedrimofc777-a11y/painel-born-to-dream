@@ -1107,7 +1107,8 @@ app.get("/api/analytics", async (req, res) => {
      nada (primeiro acesso). Assim o bot/painel nunca fica 30-150s preso. */
   const staleObj = hitA ? hitA.data : (await store.read(akey, null));
   if (staleObj && staleObj.available) {
-    cache.set(akey, { at: Date.now(), data: staleObj });
+    // marcado como "stale" até a leitura nova chegar (o bot espera por ela)
+    cache.set(akey, { at: Date.now(), data: { ...staleObj, stale: true } });
     /* guardado: sem isso cada pedido (site + bot, a cada 30-60s) disparava um
        refresh novo enquanto o anterior ainda corria -> fila do Roblox lotada. */
     if (!refreshing.has(akey)) {
