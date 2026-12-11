@@ -1692,6 +1692,50 @@ function compactAudit(e) {
     ...info,
   };
 }
+/* entradas/saídas de membros: o registro do Roblox NÃO guarda quem entra ou sai
+   (só expulsão, ban e pedido aceito/recusado). Então o painel olha os membros
+   mais novos do grupo a cada leitura e anota quem apareceu; se o total cair,
+   anota quantos saíram. */
+async function membrosNovos() {
+  try {
+    const st = (await store.read("membrosRecentes", null)) || null;
+    const [ru, rg] = await Promise.all([
+      fetch(`https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/users?limit=100&sortOrder=Desc`, { signal: AbortSignal.timeout(15000) }),
+      fetch(`https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}`, { signal: AbortSignal.timeout(15000) }),
+    ]);
+    if (!ru.ok) return;
+    const lista = ((await readJson(ru)).data || []).filter((m) => m && m.user && m.user.userId);
+    const total = rg.ok ? Number((await readJson(rg)).memberCount) || null : null;
+    const ids = lista.map((m) => String(m.user.userId));
+    if (!st) { await store.write("membrosRecentes", { ids, total }); return; } // 1ª vez: só guarda
+    const antes = new Set(st.ids || []);
+    const agora = new Date().toISOString();
+    const novos = [];
+    for (const m of lista) {
+      if (antes.has(String(m.user.userId))) break; // lista vem do mais novo pro mais antigo
+      novos.push({
+        key: "membro|" + m.user.userId + "|" + agora.slice(0, 10), created: agora, tipo: "MemberJoined",
+        ator: { id: m.user.userId, nome: m.user.username || m.user.displayName || "?", cargo: (m.role && m.role.name) || null },
+        alvoId: m.user.userId, assetId: null, emoji: "🙋", cat: "membros", titulo: "Entrou no grupo",
+        texto: (m.user.displayName && m.user.displayName !== m.user.username ? m.user.displayName + " • " : "") + "cargo " + ((m.role && m.role.name) || "?"),
+      });
+    }
+    if (novos.length > 50) novos.length = 0; // lista trocou demais (erro/limpeza): não inventa entradas
+    // saídas: total esperado (antes + entradas) maior que o total atual
+    if (total != null && st.total != null) {
+      const sairam = st.total + novos.length - total;
+      if (sairam > 0 && sairam < 500) novos.push({ key: "saida|" + agora, created: agora, tipo: "MemberLeft", ator: { id: null, nome: "Roblox", cargo: null }, alvoId: null, assetId: null, emoji: "🚶", cat: "membros", titulo: sairam === 1 ? "1 membro saiu do grupo" : `${sairam} membros saíram do grupo`, texto: `agora são ${total.toLocaleString("pt-BR")} membros` });
+    }
+    await store.write("membrosRecentes", { ids: [...ids, ...(st.ids || [])].filter((v, i, a) => a.indexOf(v) === i).slice(0, 300), total: total != null ? total : st.total });
+    if (novos.length) {
+      const vistos = new Set(auditoria.items.map((x) => x.key));
+      const add = novos.filter((x) => !vistos.has(x.key));
+      auditoria.items = [...add, ...auditoria.items].sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, AUDIT_MAX);
+      await store.write("groupAudit", { items: auditoria.items, at: auditoria.at || Date.now() });
+      if (add.length) L.info("membros: entradas/saídas", { n: add.length });
+    }
+  } catch (e) { L.warn("membros novos falhou", { err: e && e.message }); }
+}
 async function refreshAudit() {
   if (auditoria.rodando) return;
   auditoria.rodando = true;
@@ -1701,6 +1745,7 @@ async function refreshAudit() {
       if (salvo && Array.isArray(salvo.items)) { auditoria.items = salvo.items; auditoria.at = salvo.at || 0; }
       auditoria.pronto = true;
     }
+    await membrosNovos();
     let lista = null;
     if (COOKIE_RAW) {
       try {
@@ -1776,7 +1821,8 @@ app.get("/api/audit", async (req, res) => {
       }
     }
     const resumo = saqQtd ? null : await saquesDoMes();
-    res.json({ total: auditoria.items.length, at: auditoria.at, erro: auditoria.erro, fonte: auditoria.fonte, porCat, acoesHoje,
+    const ultimaAcao = (auditoria.items.find((x) => x.cat !== "membros") || {}).created || null;
+    res.json({ total: auditoria.items.length, at: auditoria.at, erro: auditoria.erro, fonte: auditoria.fonte, porCat, acoesHoje, ultimaAcao,
       saquesMes: saqQtd ? saqMes : resumo, saquesQtd: saqQtd, items: items.slice(0, lim) });
   } catch (e) {
     L.warn("audit falhou", { err: e && e.message });
@@ -2019,7 +2065,7 @@ async function perguntarIA(historico, pergunta, retrato, web) {
     try {
       if (web) {
         const r = await fetch("https://api.openai.com/v1/responses", {
-          method: "POST", signal: AbortSignal.timeout(45000),
+          method: "POST", signal: AbortSignal.timeout(25000),
           headers: { "Content-Type": "application/json", Authorization: "Bearer " + OPENAI_API_KEY },
           body: JSON.stringify({ model: OPENAI_MODEL, input: msgs, tools: [{ type: "web_search_preview" }], max_output_tokens: 700 }),
         });
@@ -2028,7 +2074,7 @@ async function perguntarIA(historico, pergunta, retrato, web) {
         if (r.ok && txt) return { texto: txt.trim(), fonte: "openai+web" };
       }
       const r = await fetch("https://api.openai.com/v1/chat/completions", {
-        method: "POST", signal: AbortSignal.timeout(35000),
+        method: "POST", signal: AbortSignal.timeout(25000),
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + OPENAI_API_KEY },
         body: JSON.stringify({ model: OPENAI_MODEL, messages: msgs, max_tokens: 700, temperature: 0.4 }),
       });
@@ -2042,7 +2088,7 @@ async function perguntarIA(historico, pergunta, retrato, web) {
     for (const model of web && POLL_KEY ? ["searchgpt", "openai"] : ["openai"]) {
       try {
         const r = await fetch("https://text.pollinations.ai/openai", {
-          method: "POST", signal: AbortSignal.timeout(45000),
+          method: "POST", signal: AbortSignal.timeout(25000),
           headers: { "Content-Type": "application/json", ...(POLL_KEY ? { Authorization: "Bearer " + POLL_KEY } : {}) },
           body: JSON.stringify({ model, messages: msgs, private: true }),
         });
@@ -2068,7 +2114,7 @@ app.post("/api/chat", async (req, res) => {
   try {
     /* usa o arquivo de vendas em cache: antes cada mensagem do chat fazia 10
        chamadas novas ao Roblox e derrubava a fila com 429. */
-    const got = await salesCached();
+    const got = await Promise.race([salesCached(), new Promise((r) => setTimeout(() => r({ txs: [] }), 15000))]);
     const txs = got.txs || [];
     const cutoff = spDateKey(new Date(Date.now() - 30 * 86400000));
     const m30 = txs.filter((t) => spDateKey(t.created) >= cutoff);
@@ -2084,17 +2130,17 @@ app.post("/api/chat", async (req, res) => {
     const rk = {};
     m30.forEach((t) => { const a = getAsset(t); const k = String(a.id) + a.name; rk[k] = rk[k] || { name: a.name, vendas: 0, robux: 0 }; rk[k].vendas++; rk[k].robux += getRobux(t); });
     ga.ranking = Object.values(rk).sort((a, b) => b.robux - a.robux);
-    let gr = {};
-    try { gr = await readJson(await fetch(`https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}`)); } catch {}
-    let ba = { disponivel: null, pendente: null };
-    try {
-      const cr = await economyFetch(`https://economy.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/currency`);
-      const cur = await readJson(cr);
-      ba.disponivel = Number(cur.robux) || 0;
-      const mr = await economyFetch(`https://economy.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/revenue/summary/Month`);
-      const msum = await readJson(mr);
-      ba.pendente = Number(msum.pendingRobux) || 0;
-    } catch { ba = { disponivel: null, pendente: null }; }
+    /* prazo curto em cada busca: se o Roblox estiver lento/limitando, a
+       assistente responde com o que tiver (antes ficava "digitando" pra sempre) */
+    const comPrazo = (p, ms, reserva) => Promise.race([p.catch(() => reserva), new Promise((r) => setTimeout(() => r(reserva), ms))]);
+    const [gr, ba] = await Promise.all([
+      comPrazo(cached("chatGrupo", 10 * 60 * 1000, async () => readJson(await fetch(`https://groups.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}`, { signal: AbortSignal.timeout(8000) }))), 8000, {}),
+      comPrazo(cached("chatSaldo", 3 * 60 * 1000, async () => {
+        const cur = await readJson(await economyFetch(`https://economy.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/currency`));
+        const msum = await readJson(await economyFetch(`https://economy.roblox.com/v1/groups/${encodeURIComponent(GROUP_ID)}/revenue/summary/Month`));
+        return { disponivel: Number(cur.robux) || 0, pendente: Number(msum.pendingRobux) || 0 };
+      }), 8000, { disponivel: null, pendente: null }),
+    ]);
     // pendente mais antigo (base do "cai amanhã")
     const pend = txs.filter((t) => t.isPending).sort((a, b) => new Date(a.created) - new Date(b.created));
     const oldestPend = pend[0] || null;

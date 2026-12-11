@@ -371,7 +371,7 @@ function renderLogs(){
     <div style="font-size:22px;width:30px;text-align:center">${escHtml(x.emoji)}</div>
     <div style="flex:1;min-width:0"><div><b style="color:${LOG_COR[x.cat]||"#ccc"}">${escHtml(x.titulo)}</b>${x.texto?` — <span>${escHtml(x.texto)}</span>`:""}</div>
     <div class="msg" style="margin:3px 0 0">por ${x.ator.id?`<a href="https://www.roblox.com/users/${encodeURIComponent(x.ator.id)}/profile" target="_blank" rel="noopener">${escHtml(x.ator.nome)}</a>`:escHtml(x.ator.nome)}${x.ator.cargo?` (${escHtml(x.ator.cargo)})`:""} • ${escHtml(fmtQuando(x.created))} (SP)</div></div></div>`).join("")
-    :`<p class="msg">${q?"Nada encontrado.":"Nenhuma ação registrada"+(LOG_CAT?" desse tipo":"")+" ainda."}</p>`;
+    :`<p class="msg">${q?"Nada encontrado.":LOG_CAT==="membros"?"Nenhuma entrada ou saída de membro registrada ainda. O painel começou a acompanhar agora: quem entrar ou sair do grupo a partir de agora aparece aqui (atualiza a cada 2 min).":"Nenhuma ação registrada"+(LOG_CAT?" desse tipo":"")+" ainda."}</p>`;
 }
 async function loadLogs(force){
   $("logCats").innerHTML=LOG_CATS.map(([k,n])=>`<button data-lcat="${k}" class="${k===LOG_CAT?"active":""}">${n}</button>`).join("");
@@ -386,7 +386,7 @@ async function loadLogs(force){
     const cats=[["dinheiro","💰 Dinheiro"],["cargos","🎖️ Cargos"],["membros","👥 Membros"],["itens","📦 Itens"],["grupo","🏠 Grupo"]].filter(([k])=>pc[k]);
     $("logCards").innerHTML=[
       ["💸 Saques no mês", d.saquesMes!=null?"R$ "+Number(d.saquesMes).toLocaleString("pt-BR"):"R$ 0", d.saquesQtd?d.saquesQtd+" saque(s)":""],
-      ["⚡ Ações hoje", d.acoesHoje||0, ""],
+      ["⚡ Ações hoje", d.acoesHoje||0, d.ultimaAcao?"última: "+fmtQuando(d.ultimaAcao):"nenhuma ainda"],
       ...cats.map(([k,n])=>[n, pc[k], "no histórico"])
     ].map(([n,v,s])=>`<div class="card" style="cursor:default"><span>${n}</span><strong>${escHtml(v)}</strong>${s?`<span>${escHtml(s)}</span>`:""}</div>`).join("");
     if(d.erro&&!LOGS.length){ $("logList").innerHTML=`<p class="msg">⚠️ ${escHtml(d.erro)}</p>`; return; }
@@ -500,8 +500,11 @@ const voltaMusica=()=>{ falando=false; clearTimeout(window._vozTimer); if(musicO
 if(vozOn&&"speechSynthesis" in window){ try{
   falando=true;
   speechSynthesis.cancel(); // não enfileira várias vozes se cair mais de uma venda
-  // voz NORMAL do navegador (padrão, velocidade 1) — sem trocar a voz
-  const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=1;
+  // voz feminina brasileira (a "antiga"), velocidade normal
+  const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=1; u.pitch=1; u.volume=1;
+  const v=speechSynthesis.getVoices().filter(x=>/^pt[-_]BR/i.test(x.lang));
+  const pref=v.find(x=>/Francisca|Maria|Luciana|Thalita|Vitoria|Google português/i.test(x.name))||v.find(x=>/female|feminin|mulher/i.test(x.name))||v[0];
+  if(pref) u.voice=pref;
   u.onend=voltaMusica; u.onerror=voltaMusica;              // música volta quando a voz TERMINA
   clearTimeout(window._vozTimer); window._vozTimer=setTimeout(voltaMusica,8000); // reserva, se o navegador não avisar o fim
   setTimeout(()=>speechSynthesis.speak(u),800); // fala depois do apito terminar, não junto
@@ -830,13 +833,20 @@ async function loadChatHistory(){
 }
 async function clearChat(){ localStorage.removeItem("chat_hist"); try{ await api("/api/chat/history?cid="+CHAT_ID,{method:"DELETE"}); }catch{} chatPinta([]); }
 async function sendChat(){
-const inp=$("chatIn"); const msg=inp.value.trim(); if(!msg) return; inp.value="";
+const inp=$("chatIn"); const msg=inp.value.trim(); if(!msg||sendChat.ocupado) return; inp.value="";
+sendChat.ocupado=true; inp.disabled=true; inp.placeholder="Pensando...";
 const log=$("chatLog");
 log.insertAdjacentHTML("beforeend",`<div class="u"><span>${fmtMsg(msg)}</span></div>`);
-const tp=document.createElement("div"); tp.className="b"; tp.innerHTML='<span class="tdots"><i></i><i></i><i></i></span>';
+const tp=document.createElement("div"); tp.className="b"; tp.innerHTML='<span>Pensando… 🤔</span>';
 log.appendChild(tp); log.scrollTop=log.scrollHeight;
 let j={};
-try{ j=await (await api("/api/chat",{method:"POST",body:JSON.stringify({message:msg,chatId:CHAT_ID})})).json(); }catch{}
+try{
+  // nunca fica "digitando" pra sempre: desiste em 60 s e avisa
+  const ctrl=new AbortController(); const to=setTimeout(()=>ctrl.abort(),60000);
+  j=await (await api("/api/chat",{method:"POST",body:JSON.stringify({message:msg,chatId:CHAT_ID}),signal:ctrl.signal})).json();
+  clearTimeout(to);
+}catch(e){ j={reply:e&&e.name==="AbortError"?"Demorou demais para responder (o Roblox ou a IA estão lentos). Tente de novo em instantes.":""}; }
+sendChat.ocupado=false; inp.disabled=false; inp.placeholder="Pergunte qualquer coisa..."; inp.focus();
 const resp=(j&&j.reply)||"Não consegui responder agora. Tente de novo.";
 tp.outerHTML=`<div class="b"><span>${fmtMsg(resp)}</span></div>`;
 try{ const h=JSON.parse(localStorage.getItem("chat_hist")||"[]"); h.push({role:"u",text:msg},{role:"b",text:resp}); localStorage.setItem("chat_hist",JSON.stringify(h.slice(-60))); }catch{}

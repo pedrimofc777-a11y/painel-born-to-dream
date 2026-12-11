@@ -1,5 +1,5 @@
-/* Born to Dream — cache offline: abre o painel sem internet com os últimos dados */
-const V = "btd-v9";
+﻿/* Born to Dream â€” cache offline: abre o painel sem internet com os Ãºltimos dados */
+const V = "btd-v10";
 const CORE = [
   "/",
   "/index.html",
@@ -34,9 +34,9 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
 
-  // API: tenta rede, cai pro cache se estiver offline (mostra o último dado)
+  // API: tenta rede, cai pro cache se estiver offline (mostra o Ãºltimo dado)
   if (url.pathname.startsWith("/api/")) {
-    // /api/me e qualquer 401 NUNCA vão pro cache: senão o estado de login fica
+    // /api/me e qualquer 401 NUNCA vÃ£o pro cache: senÃ£o o estado de login fica
     // "congelado" (servindo 200 velho) e o painel entra em loop de login.
     const ehAuth = url.pathname === "/api/me";
     e.respondWith(
@@ -50,7 +50,7 @@ self.addEventListener("fetch", (e) => {
         })
         .catch(async () => {
           if (ehAuth) {
-            // estado de sessão não pode vir do cache — devolve 401 e deixa o app decidir
+            // estado de sessÃ£o nÃ£o pode vir do cache â€” devolve 401 e deixa o app decidir
             return new Response(JSON.stringify({ error: "unauthorized", auth: true }), {
               status: 401, headers: { "Content-Type": "application/json" },
             });
@@ -66,7 +66,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // navegação: rede primeiro, cache se offline
+  // navegaÃ§Ã£o: rede primeiro, cache se offline
   if (req.mode === "navigate") {
     e.respondWith(
       fetch(req).catch(async () => {
@@ -77,7 +77,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // estáticos: cache primeiro, atualiza em segundo plano
+  // estÃ¡ticos: cache primeiro, atualiza em segundo plano
   e.respondWith(
     caches.match(req).then((hit) => {
       const net = fetch(req).then((r) => {
