@@ -144,7 +144,7 @@ addEventListener("online",()=>{ typeof MB_toast==="function"&&MB_toast("Internet
 <img src="/logo.png" alt="" class="logo" onerror="this.outerHTML='<div class=\'logo\'>B</div>'">
 <div><h1 id="groupName">Born to Dream</h1><small id="clock">—</small></div>
 <div class="top-right"><strong>Id do grupo: <span id="groupId">—</span></strong></div>
-<div class="top-btns"><button class="iconbtn" id="natalBtn" title="Tema de Natal" aria-label="Ligar/desligar tema de Natal" style="display:none">🎄</button><button class="iconbtn" id="sfxBtn" title="Sons de clique" aria-label="Ligar/desligar sons de clique">🖱️</button><button class="iconbtn" id="musicBtn" title="Música" aria-label="Ligar/desligar música">🎵</button><button class="iconbtn" onclick="loadAll(true)" title="Atualizar agora" aria-label="Atualizar agora">↻ Atualizar</button></div>
+<div class="top-btns"><button class="iconbtn" id="natalBtn" title="Tema de Natal" aria-label="Ligar/desligar tema de Natal" style="display:none">🎄</button><button class="iconbtn" id="vozBtn" title="Voz &quot;Venda nova&quot;" aria-label="Ligar/desligar a voz de venda nova">🗣️</button><button class="iconbtn" id="sfxBtn" title="Sons de clique" aria-label="Ligar/desligar sons de clique">🖱️</button><button class="iconbtn" id="musicBtn" title="Música" aria-label="Ligar/desligar música">🎵</button><button class="iconbtn" onclick="loadAll(true)" title="Atualizar agora" aria-label="Atualizar agora">↻ Atualizar</button></div>
 </div>
 
 <div id="view-dashboard" class="view active">
@@ -394,6 +394,11 @@ $("greetTitle").textContent=g+(window._hgreet||"");
 // sons de clique (bem baixos)
 let sfxOn=localStorage.getItem("sfx")!=="0";
 function paintSfx(){ $("sfxBtn").style.opacity=sfxOn?"1":"0.4"; }
+// voz "Venda nova": liga/desliga (fica salvo neste navegador)
+let vozOn=localStorage.getItem("voz")!=="0";
+function paintVoz(){ const b=$("vozBtn"); b.style.opacity=vozOn?"1":"0.4"; b.title=vozOn?"Voz de venda: LIGADA":"Voz de venda: DESLIGADA"; }
+$("vozBtn").onclick=()=>{ vozOn=!vozOn; localStorage.setItem("voz",vozOn?"1":"0"); paintVoz(); if(!vozOn){ try{ speechSynthesis.cancel(); }catch{} } };
+paintVoz();
 $("sfxBtn").onclick=()=>{ sfxOn=!sfxOn; localStorage.setItem("sfx",sfxOn?"1":"0"); paintSfx(); askNotify(); if(sfxOn) click(); };
 paintSfx();
 function click(){
@@ -431,6 +436,9 @@ if(!AC){ try{ AC=new (window.AudioContext||window.webkitAudioContext)(); }catch{
 if(AC){
 if(AC.state==="suspended") AC.resume();
 clearTimeout(padTimer);
+// a música de Natal deixa as notas já agendadas: sem cortar aqui, ela tocava POR CIMA
+// do apito e da voz (era isso que deixava a voz embolada/esquisita)
+if(songBus){ try{ songBus.disconnect(); }catch{} songBus=null; }
 const notes=[523.25,659.25,783.99,1046.5];
 notes.forEach((fr,i)=>{
 const o=AC.createOscillator(), g=AC.createGain();
@@ -441,9 +449,18 @@ g.gain.linearRampToValueAtTime(0.14,s+0.02);
 g.gain.linearRampToValueAtTime(0.0,s+0.15);
 o.start(s); o.stop(s+0.17);
 });
-setTimeout(()=>{ if(musicOn) restartPad(); },1400);
+// música só volta depois da voz terminar
+setTimeout(()=>{ if(musicOn) restartPad(); },vozOn?3200:1400);
 }
-if("speechSynthesis" in window){ try{ const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=1.1; speechSynthesis.speak(u); }catch{} }
+if(vozOn&&"speechSynthesis" in window){ try{
+  speechSynthesis.cancel(); // não enfileira várias vozes se cair mais de uma venda
+  const u=new SpeechSynthesisUtterance("Venda nova"); u.lang="pt-BR"; u.rate=1; u.pitch=1;
+  const v=speechSynthesis.getVoices().filter(x=>/^pt[-_]BR/i.test(x.lang));
+  // a voz padrão do navegador às vezes não é PT-BR (fica com sotaque esquisito): força uma brasileira
+  const pref=v.find(x=>/Francisca|Maria|Google português/i.test(x.name))||v.find(x=>x.localService)||v[0];
+  if(pref) u.voice=pref;
+  setTimeout(()=>speechSynthesis.speak(u),700); // fala depois do apito, não junto
+}catch{} }
 if("Notification" in window && Notification.permission==="granted"){
 try{ new Notification("💰 VENDA NOVA",{body:`${t.assetName} • ${t.buyerName} (${t.robux})`}); }catch{}
 }
