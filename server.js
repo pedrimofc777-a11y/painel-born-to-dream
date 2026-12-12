@@ -141,7 +141,7 @@ function waAgendarRelatorio() {
   }, Math.max(3000, prox - spMs + 30000)); // 00h00m30
 }
 
-/** a cada 30 min: 1 mensagem com todas as vendas que chegaram nesse tempo */
+/** a cada 1 hora: 1 mensagem com todas as vendas que chegaram nesse tempo */
 async function waResumo() {
   if (!WA_PHONE.length || !WA_APIKEY.length) return;
   try {
@@ -152,7 +152,7 @@ async function waResumo() {
     fila.forEach((x) => { itens[x.item] = (itens[x.item] || 0) + 1; });
     const top = Object.entries(itens).sort((p, q) => q[1] - p[1]).slice(0, 5).map(([n, c]) => `• ${corta(n, 40)} (${c}x)`).join("\n");
     const h = vendasHoje();
-    const texto = `${emNatal() ? "🎄" : "💰"} *VENDAS - últimos 30 min*\n${WA_LINHA}\n` +
+    const texto = `${emNatal() ? "🎄" : "💰"} *VENDAS - última hora*\n${WA_LINHA}\n` +
       `🛒 *${fila.length} venda(s)* • *R$ ${fmtBR(tot)}*\n${top}\n${WA_LINHA}\n📊 Hoje: ${fmtBR(h.n)} vendas • R$ ${fmtBR(h.robux)}`;
     const s = await sendWhats(texto);
     L.info("whats resumo", { vendas: fila.length, ok: s.ok, err: s.error });
@@ -180,7 +180,7 @@ async function waPoll() {
     await store.write("lastSaleId", txKey(d.data[0]));
     if (!lastSeen) return;
     /* não manda 1 mensagem por venda (o CallMeBot grátis tem cota pequena):
-       guarda na fila e manda 1 RESUMO a cada 30 min (waResumo) */
+       guarda na fila e manda 1 RESUMO por hora (waResumo) */
     if (newOnes.length) {
       const fila = (await store.read("waFila", [])) || [];
       for (const t of newOnes) { const a = getAsset(t); fila.push({ created: t.created, item: a.name, robux: getRobux(t), comprador: (t.agent || {}).name || "?" }); }
@@ -2424,7 +2424,7 @@ app.listen(PORT, () => {
     L.info(`WhatsApp: ok (${WA_PHONE.length} número(s))`);
     setTimeout(waPoll, 60000);
     setInterval(waPoll, 60 * 1000); // 1 minuto: pega a venda rapido sem martelar
-    setInterval(waResumo, 30 * 60 * 1000); // 1 resumo a cada 30 min
+    setInterval(waResumo, 60 * 60 * 1000); // 1 resumo por hora
     waAgendarRelatorio();
     // reiniciou entre 00h e 01h e o de ontem não saiu? manda agora
     const hSP = Number(new Date().toLocaleString("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hour12: false })) % 24;
