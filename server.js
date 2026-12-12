@@ -40,7 +40,9 @@ async function sendWhats(text) {
   for (let i = 0; i < WA_PHONE.length; i++) {
     const apikey = WA_APIKEY[i] || WA_APIKEY[0];
     try {
-      const url = `https://api.callmebot.com/whatsapp.php?phone=${WA_PHONE[i]}&text=${encodeURIComponent(text.slice(0, 900))}&apikey=${apikey}`;
+      /* codificação de formulário (espaço = "+"): o CallMeBot às vezes não decodificava
+         o %XX do encodeURIComponent e a mensagem chegava cheia de %F0%9F... */
+      const url = "https://api.callmebot.com/whatsapp.php?" + new URLSearchParams({ phone: WA_PHONE[i], text: text.slice(0, 700), apikey }).toString();
       const r = await fetch(url);
       const body = await r.text().catch(() => "");
       const limpo = body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -55,7 +57,7 @@ async function sendWhats(text) {
 /* diagnóstico do WhatsApp: cada etapa fica registrada (antes falhava calado) */
 const waStatus = { ultimaLeitura: null, ultimoEnvio: null, vendasAvisadas: 0 };
 /* ── textos do WhatsApp (formatação do próprio WhatsApp: *negrito* _itálico_) ── */
-const WA_LINHA = "━━━━━━━━━━━━━━━";
+const WA_LINHA = "- - - - - - - - - -"; // traço simples: os ━ viravam %E2%94%81 x15 e estouravam a mensagem
 const fmtBR = (n) => Number(n || 0).toLocaleString("pt-BR");
 const corta = (s, n) => { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 function emNatal() { const md = spDateKey(new Date()).slice(5); return md >= "12-01" || md <= "01-06"; }
