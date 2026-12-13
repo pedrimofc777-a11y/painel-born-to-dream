@@ -36,7 +36,7 @@ const WA_APIKEY = (process.env.WA_APIKEY || "").split(",").map((s) => s.trim()).
 // Ex: WA_PHONE=5511A,5522B + WA_APIKEY=chaveA,chaveB
 async function sendWhats(text) {
   if (!WA_PHONE.length || !WA_APIKEY.length) return { ok: false, error: "no-config" };
-  let ok = 0, err = null;
+  let ok = 0, err = null, resposta = "";
   for (let i = 0; i < WA_PHONE.length; i++) {
     const apikey = WA_APIKEY[i] || WA_APIKEY[0];
     try {
@@ -46,13 +46,14 @@ async function sendWhats(text) {
       const r = await fetch(url);
       const body = await r.text().catch(() => "");
       const limpo = body.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+      resposta = limpo.slice(0, 300); // o que o CallMeBot disse (aparece no /zap)
       if (r.ok && !/error|not authorized|not allowed|invalid|blocked|limit/i.test(limpo.slice(0, 300))) { ok++; }
       else { err = (limpo.slice(0, 160) || ("http-" + r.status)); L.warn("whats: CallMeBot recusou", { numero: "…" + WA_PHONE[i].slice(-4), status: r.status, resposta: err }); }
     } catch (e) { err = e.message; L.warn("whats: falha de rede", { err: e.message }); }
     if (i < WA_PHONE.length - 1) await new Promise((rr) => setTimeout(rr, 6000));
   }
-  waStatus.ultimoEnvio = { at: Date.now(), ok: !!ok, erro: ok ? null : err };
-  return ok ? { ok: true } : { ok: false, error: err };
+  waStatus.ultimoEnvio = { at: Date.now(), ok: !!ok, erro: ok ? null : err, resposta };
+  return ok ? { ok: true, resposta } : { ok: false, error: err, resposta };
 }
 /* diagnóstico do WhatsApp: cada etapa fica registrada (antes falhava calado) */
 const waStatus = { ultimaLeitura: null, ultimoEnvio: null, vendasAvisadas: 0 };
@@ -1889,7 +1890,8 @@ app.get("/api/audit", async (req, res) => {
 // GET /api/keys — o que cada chave do Open Cloud consegue fazer (nunca devolve a chave)
 /* WhatsApp: estado de cada etapa + mensagem de teste (usado pelo /zap do bot) */
 app.get("/api/wa/status", (_req, res) => {
-  res.json({ configurado: !!(WA_PHONE.length && WA_APIKEY.length), numeros: WA_PHONE.length, chaves: WA_APIKEY.length, cookie: !!COOKIE_RAW, ...waStatus });
+  res.json({ configurado: !!(WA_PHONE.length && WA_APIKEY.length), numeros: WA_PHONE.length, chaves: WA_APIKEY.length, cookie: !!COOKIE_RAW,
+    numeroFinal: WA_PHONE[0] ? "…" + WA_PHONE[0].slice(-4) : null, numeroDigitos: WA_PHONE[0] ? WA_PHONE[0].length : 0, ...waStatus });
 });
 let waTesteEm = 0;
 app.post("/api/wa/test", async (_req, res) => {

@@ -430,7 +430,13 @@ module.exports = function startBot(opts) {
       delete st.last;
       save(st);
       for (const t of fresh) {
-        await ch.send({ content: "@everyone", embeds: [saleEmbed(t, a.todayCount, await thumb(t.assetId), null, a.revenueToday, a.hojeIncompleto)] });
+        /* total ATÉ ESTA venda: quando várias chegam na mesma leitura, cada aviso
+           mostrava o mesmo "Total hoje" repetido. Tira as vendas de hoje mais novas que ela. */
+        const hojeK = diaSP(Date.now());
+        const depois = (a.transactions || []).filter((x) => x.created > t.created && diaSP(new Date(x.created).getTime()) === hojeK);
+        const nAte = Math.max(1, (a.todayCount || 0) - depois.length);
+        const rAte = Math.max(0, (a.revenueToday || 0) - depois.reduce((s, x) => s + (Number(x.robux) || 0), 0));
+        await ch.send({ content: "@everyone", embeds: [saleEmbed(t, nAte, await thumb(t.assetId), null, rAte, a.hojeIncompleto)] });
       }
       if (fresh.length) say(fresh.length + " venda(s) avisada(s)");
     } catch (e) { say("poll: " + e.message); }
@@ -963,10 +969,11 @@ module.exports = function startBot(opts) {
         const teste = st.configurado ? await apiPost("/api/wa/test", 60000).catch((e) => ({ ok: false, error: e.message })) : null;
         const e = emb(teste && teste.ok ? C.acesso : C.erro, "📱  WHATSAPP",
           !st.configurado ? "❌ **WA_PHONE / WA_APIKEY não estão configurados no Render.**"
-            : teste.ok ? "✅ **Mensagem de teste enviada.** Confira o seu WhatsApp."
+            : teste.ok ? "✅ **O CallMeBot aceitou a mensagem.** Confira o seu WhatsApp.\n**Resposta do CallMeBot:** " + String(teste.resposta || "(vazia)").slice(0, 300)
             : "❌ **O teste falhou:** " + String(teste.error || "?").slice(0, 300));
         e.addFields(
           { name: "Números / chaves", value: `${st.numeros} / ${st.chaves}`, inline: true },
+          { name: "Número configurado", value: st.numeroFinal ? `termina em ${st.numeroFinal.slice(1)} (${st.numeroDigitos} dígitos)` : "—", inline: true },
           { name: "Leitura de vendas (Roblox)", value: st.ultimaLeitura ? `${st.ultimaLeitura.ok ? "✅" : "⚠️ " + st.ultimaLeitura.status} • ${quando(st.ultimaLeitura)}` : "ainda não leu", inline: true },
           { name: "Último envio", value: st.ultimoEnvio ? `${st.ultimoEnvio.ok ? "✅" : "❌ " + String(st.ultimoEnvio.erro || "").slice(0, 150)} • ${quando(st.ultimoEnvio)}` : "nenhum desde o último deploy", inline: false },
           { name: "Vendas avisadas desde o deploy", value: String(st.vendasAvisadas || 0), inline: true },
