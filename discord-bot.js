@@ -397,7 +397,10 @@ module.exports = function startBot(opts) {
   }
   global.__btdNotifyAudit = notifyAudit;
 
+  let pollRodando = false;
   async function poll() {
+    if (pollRodando) return; // uma leitura por vez: duas ao mesmo tempo avisavam a mesma venda 2x
+    pollRodando = true;
     try {
       if (!channelId || !client || !client.isReady()) return;
       const ch = await client.channels.fetch(channelId).catch(() => null);
@@ -426,20 +429,32 @@ module.exports = function startBot(opts) {
         })
         .reverse()
         .slice(-3);
-      st.seen = a.transactions.slice(0, 100).map((t) => String(t.id));
+      /* JUNTA com o que já foi visto (antes substituía): na hora do relatório o
+         painel entrega por instantes uma lista mais antiga, o bot "esquecia" as
+         vendas novas e avisava de novo — mesma venda, mesmo valor, 2x. */
+      st.seen = [...a.transactions.slice(0, 100).map((t) => String(t.id)), ...seen].filter((v, i, l) => l.indexOf(v) === i).slice(0, 600);
       delete st.last;
       save(st);
       for (const t of fresh) {
         /* total ATÉ ESTA venda: quando várias chegam na mesma leitura, cada aviso
            mostrava o mesmo "Total hoje" repetido. Tira as vendas de hoje mais novas que ela. */
-        const hojeK = diaSP(Date.now());
-        const depois = (a.transactions || []).filter((x) => x.created > t.created && diaSP(new Date(x.created).getTime()) === hojeK);
-        const nAte = Math.max(1, (a.todayCount || 0) - depois.length);
-        const rAte = Math.max(0, (a.revenueToday || 0) - depois.reduce((s, x) => s + (Number(x.robux) || 0), 0));
+        // usa o "hoje" do PRÓPRIO dado (antes misturava o relógio do bot e dava "1 venda" perto da meia-noite)
+        const hojeK = a.today || diaSP(Date.now());
+        const lista = Array.isArray(a.todayList) ? a.todayList : [];
+        let nAte, rAte;
+        if (lista.length && lista.length < 500 && !a.hojeIncompleto) {
+          const ate = lista.filter((x) => x.created <= t.created);
+          nAte = ate.length || 1; rAte = ate.reduce((s, x) => s + (Number(x.robux) || 0), 0);
+        } else {
+          const depois = (a.transactions || []).filter((x) => x.created > t.created && diaSP(new Date(x.created).getTime()) === hojeK);
+          nAte = Math.max(1, (a.todayCount || 0) - depois.length);
+          rAte = Math.max(0, (a.revenueToday || 0) - depois.reduce((s, x) => s + (Number(x.robux) || 0), 0));
+        }
         await ch.send({ content: "@everyone", embeds: [saleEmbed(t, nAte, await thumb(t.assetId), null, rAte, a.hojeIncompleto)] });
       }
       if (fresh.length) say(fresh.length + " venda(s) avisada(s)");
     } catch (e) { say("poll: " + e.message); }
+    finally { pollRodando = false; }
   }
 
   /* ═══════════ relatório do dia (automático às 00h) ═══════════ */
